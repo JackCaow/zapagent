@@ -51,6 +51,7 @@ export interface LogEntry {
    *  context. Lets the transcript show compact paste placeholders while
    *  replay still sees the full expanded content. */
   restoreText?: string
+  steered?: boolean
   /** Elapsed milliseconds the model spent in its thinking pass. Set only on
    *  type==="thinking" entries; the transcript renderer uses it to show a
    *  one-line "thought for Xs" summary. UI-only — not persisted to JSONL. */

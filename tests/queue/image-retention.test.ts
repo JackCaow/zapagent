@@ -55,7 +55,7 @@ describe("durable queued image retention", () => {
     expect(existsSync(path)).toBe(true)
     restored.bind("restored", "original")
     expect(restored.getSnapshot()[0]?.images?.[0]?.content.base64).toBe(PNG.toString("base64"))
-    expect(restored.getSnapshot()[0]?.error).not.toContain("no longer readable")
+    expect(restored.getSnapshot()[0]?.error).toBeUndefined()
   })
 
   it("protects queues across projects and reclaims only cleared ownership", () => {
@@ -70,7 +70,7 @@ describe("durable queued image retention", () => {
     expect(existsSync(first)).toBe(false)
     expect(existsSync(second)).toBe(true)
     b.store.claimNext()
-    b.store.acknowledge(b.entry.id, "original")
+    b.store.acknowledge(b.entry.id, "original", b.store.getSnapshot().find(entry => entry.id === b.entry.id)?.claimId)
     expect(pruneImageStorage().deleted).toBe(1)
     expect(existsSync(second)).toBe(false)
   })

@@ -41,7 +41,7 @@ describe("task completion delivery", () => {
   })
   it("holds a failed delivery across renders until steering for its session", () => {
     const event = { kind: "task-notification" as const, payload: "done", ts: 1, id: "exit", sessionId: "s1" }
-    restoreSystemEvents([event], true)
+    restoreSystemEvents([event], "unsent")
     expect(drainSystemInbox({ sessionId: "s1" })).toEqual([])
     retrySystemEvents("s2")
     expect(drainSystemInbox({ sessionId: "s1" })).toEqual([])

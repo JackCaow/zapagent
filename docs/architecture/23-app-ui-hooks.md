@@ -180,7 +180,8 @@ useKeyboardShortcuts。
   - Ctrl+C：首次取消 agent，第二次 exit
   - Ctrl+L：onClearScreen
   - Ctrl+V：调用 paste handler
-  - Esc：popLastBackToInput / 清 pendingImages
+  - Ctrl+Q：管理待发消息。支持的当前回合可以用 Ctrl+G 接收调整
+  - Esc：运行中连按两次停止当前回合并暂停队列，保留草稿和附件
   - dragdrop image：捕获并 attach
 
 ### `useToasts`

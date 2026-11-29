@@ -33,8 +33,8 @@ export type SystemEvent = {
   taskId?: string
   isObsolete?: () => boolean
   onDelivered?: () => void
-  /** A failed unaccepted delivery waits for human steering before retry. */
-  held?: boolean
+  /** Only a definitely unsent event can be retried after later user input. */
+  held?: "unsent" | "uncertain"
 }
 
 const inbox: SystemEvent[] = []
@@ -69,18 +69,18 @@ export function drainSystemInbox(options?: { sessionId?: string; eligible?: (eve
 }
 
 /** Return unaccepted events after a dispatch failure without losing ordering. */
-export function restoreSystemEvents(events: SystemEvent[], hold = false): void {
+export function restoreSystemEvents(events: SystemEvent[], hold?: SystemEvent["held"]): void {
   const pending = events.filter(event => !event.isObsolete?.() && (!event.id || !inbox.some(item => item.id === event.id)))
   if (!pending.length) return
-  inbox.unshift(...pending.map(event => hold ? { ...event, held: true } : event))
+  inbox.unshift(...pending.map(event => hold ? { ...event, held: hold } : event))
   notify()
 }
 
 export function retrySystemEvents(sessionId?: string): void {
   let changed = false
   for (const event of inbox) {
-    if (event.held && (!sessionId || !event.sessionId || event.sessionId === sessionId)) {
-      event.held = false
+    if (event.held === "unsent" && (!sessionId || !event.sessionId || event.sessionId === sessionId)) {
+      event.held = undefined
       changed = true
     }
   }

@@ -1,10 +1,6 @@
 import { useEffect, useRef } from "react"
 import { useInput } from "ink"
-import {
-  popAllForEditing as popQueueForEditing,
-  type PendingImage,
-  type QueuedCommand,
-} from "../queue/inputQueue.js"
+import type { PendingImage, QueuedCommand } from "../queue/inputQueue.js"
 import {
   pasteImageFromClipboard,
 } from "../../zapsdk/utils/clipboard-image.js"
@@ -56,18 +52,19 @@ export interface UseKeyboardShortcutsOptions {
   cancelQueueEdit?: () => void
   pendingImages: PendingImage[]
   setPendingImages: (next: PendingImage[] | ((prev: PendingImage[]) => PendingImage[])) => void
-  restorePastedContents: (pastedContents: Record<string, string>) => void
 
   // ── Agent runtime ──
   isRunning: boolean
   abortRef: React.MutableRefObject<AbortController | null>
   setStatus: (s: string) => void
+  onStop?: () => void
 
   // ── Input ──
   inputValue: string
   setInputValue: (next: string | ((prev: string) => string)) => void
   bumpInputEpoch: () => void
   submitInput: (value: string) => void
+  steerInput?: (value: string) => void
 
   // ── Misc ──
   addToast: (text: string, options?: ToastOptions) => void
@@ -94,28 +91,22 @@ export function isConfirmedInterruptEscape(previousAt: number, now: number): boo
 }
 
 export type EscapeAction =
-  | "none" | "dismiss-file" | "dismiss-slash" | "open-queue" | "clear-attachments" | "interrupt"
+  | "none" | "dismiss-file" | "dismiss-slash" | "clear-attachments" | "interrupt"
 
-/**
- * Esc routing, most specific first. While the agent runs, Esc must keep its
- * interrupt meaning: the queue manager opens only when idle (Ctrl+Q and
- * /queue always work), otherwise a leftover failed/recovered queue entry would
- * swallow every Esc and the agent could only be stopped with Ctrl+C.
- */
+/** The focused overlay takes precedence over stopping a run. */
 export function resolveEscapeAction(state: {
   dialogActive: boolean
   fileOpen: boolean
   slashOpen: boolean
-  queueLength: number
+  queueLength?: number
   pendingImages: number
   isRunning: boolean
 }): EscapeAction {
   if (state.dialogActive) return "none"
   if (state.fileOpen) return "dismiss-file"
   if (state.slashOpen) return "dismiss-slash"
-  if (state.queueLength > 0 && !state.isRunning) return "open-queue"
-  if (state.pendingImages > 0) return "clear-attachments"
   if (state.isRunning) return "interrupt"
+  if (state.pendingImages > 0) return "clear-attachments"
   return "none"
 }
 
@@ -124,8 +115,7 @@ export function resolveEscapeAction(state: {
  *
  *   1. Ctrl+Q / Esc edit cancellation, before composer palette handlers
  *   2. @ file / slash palette nav, only while the composer owns focus
- *   3. Esc — context-sensitive (see resolveEscapeAction): dismiss palette →
- *      open queue (idle only) → clear attachments → interrupt agent
+ *   3. Esc — dismiss the focused overlay, stop the run, or clear idle attachments
  *   4. Ctrl+V — clipboard image probe + stray-`v` absorb arming
  *   5. Ctrl+C — first press cancels running agent, second exits within 1.5s
  *   6. Ctrl+L — wipe-and-reset (same as /clear)
@@ -153,6 +143,10 @@ export function useKeyboardShortcuts(opts: UseKeyboardShortcutsOptions): void {
     }
     if (key.ctrl && rawInput === "q" && opts.dialog === null && !opts.pendingApproval && !opts.questionOpen) {
       opts.openQueue?.()
+      return
+    }
+    if (key.ctrl && rawInput === "g" && ownsComposer && !opts.fileOpen && !opts.slashOpen && !opts.editingMessageId) {
+      opts.steerInput?.(opts.inputValue)
       return
     }
     // @ file palette nav — must run BEFORE slash palette block (and before
@@ -235,7 +229,6 @@ export function useKeyboardShortcuts(opts: UseKeyboardShortcutsOptions): void {
         dialogActive: opts.dialog !== null || opts.pendingApproval !== null || opts.questionOpen === true,
         fileOpen: opts.fileOpen,
         slashOpen: opts.slashOpen,
-        queueLength: opts.inputQueue.length,
         pendingImages: opts.pendingImages.length,
         isRunning: opts.isRunning,
       })
@@ -252,33 +245,6 @@ export function useKeyboardShortcuts(opts: UseKeyboardShortcutsOptions): void {
         // Slash palette has no useInput of its own; closing means emptying
         // the input so the derived `slashOpen` flips false.
         opts.setInputValue("")
-        return
-      }
-      if (action === "open-queue") {
-        if (opts.openQueue) { opts.openQueue(); return }
-        // Pop queued messages back into the input box for editing instead
-        // of silently discarding them. Queued text goes BEFORE any current
-        // input (separated by a newline) so the user sees the queue first
-        // when they start editing. Images get appended to whatever they
-        // have currently attached so the [Image #N] markers in the popped
-        // text resolve to actual bytes.
-        const queuedCount = opts.inputQueue.length
-        const popped = popQueueForEditing({
-          nextPasteId: maxPastedPlaceholderId(opts.inputValue) + 1,
-          nextImageId: nextImagePlaceholderId(opts.inputValue, opts.pendingImages),
-        })
-        if (popped) {
-          opts.setInputValue((prev) => popped.text + (prev ? "\n" + prev : ""))
-          if (popped.images.length > 0) {
-            opts.setPendingImages((prev) => [...prev, ...popped.images])
-          }
-          opts.restorePastedContents(popped.pastedContents)
-          opts.bumpInputEpoch()
-          opts.addToast(
-            `Pulled ${queuedCount} queued message${queuedCount === 1 ? "" : "s"} back to input`,
-          )
-          return
-        }
         return
       }
       if (action === "clear-attachments") {
@@ -300,9 +266,11 @@ export function useKeyboardShortcuts(opts: UseKeyboardShortcutsOptions): void {
         return
       }
       lastInterruptEscRef.current = 0
-      opts.abortRef.current?.abort()
-      opts.setStatus("cancelled")
-      opts.addToast("Agent interrupted")
+      opts.onStop?.()
+      if (opts.abortRef.current) {
+        opts.setStatus("stopping")
+        opts.abortRef.current.abort()
+      }
       return
     }
 
@@ -336,12 +304,11 @@ export function useKeyboardShortcuts(opts: UseKeyboardShortcutsOptions): void {
     if (key.ctrl && rawInput === "c") {
       const now = Date.now()
       if (opts.isRunning) {
-        opts.abortRef.current?.abort()
-        // useAgentRunner's finally{} resets to "ready" on abort; setting
-        // "cancelled" here gives the LiveActivity / Footer a single frame
-        // to show the cancel state before that runs.
-        opts.setStatus("cancelled")
-        opts.addToast("Agent cancelled")
+        opts.onStop?.()
+        if (opts.abortRef.current) {
+          opts.setStatus("stopping")
+          opts.abortRef.current.abort()
+        }
         lastCtrlCRef.current = now
         return
       }
@@ -357,27 +324,6 @@ export function useKeyboardShortcuts(opts: UseKeyboardShortcutsOptions): void {
       opts.onClearScreen()
     }
   })
-}
-
-function maxPastedPlaceholderId(text: string): number {
-  let max = 0
-  for (const match of text.matchAll(/\[Pasted #([1-9]\d*) · \d+ lines · \d+ chars\]/g)) {
-    const id = Number(match[1])
-    if (Number.isFinite(id)) max = Math.max(max, id)
-  }
-  return max
-}
-
-function nextImagePlaceholderId(text: string, pendingImages: PendingImage[]): number {
-  let max = 0
-  for (const match of text.matchAll(/\[Image #([1-9]\d*)\]/g)) {
-    const id = Number(match[1])
-    if (Number.isFinite(id)) max = Math.max(max, id)
-  }
-  for (const image of pendingImages) {
-    if (Number.isFinite(image.id)) max = Math.max(max, image.id)
-  }
-  return max + 1
 }
 
 export function inputWithReturnPrefix(

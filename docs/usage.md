@@ -162,6 +162,19 @@ installation for automatic updates. No elevation is attempted.
 Set `ZAP_DISABLE_UPDATE_CHECK=1` to disable background checks. Background checks
 also skip CI, headless output and ACP; explicit `zap update` still checks.
 
+## Messaging while Zap works
+
+Press **Enter** to send a follow-up after the current turn. On Zap's own agent,
+**Ctrl+G** adds a correction to the current turn after its running tools finish.
+The composer shows this shortcut when the current turn supports it. Use
+**Esc twice** to stop the turn and pause its follow-ups. Your draft and
+attachments stay in the composer.
+
+Open **Ctrl+Q** or `/queue` to edit, move, or remove a message. Use `r` to
+retry a failed send or continue a paused queue. If a connection drops before
+delivery is confirmed, the queue keeps the original message for review. You
+can view the transcript before deciding whether to send another copy.
+
 ## Slash Commands
 
 | Command | Description |
@@ -175,7 +188,7 @@ also skip CI, headless output and ACP; explicit `zap update` still checks.
 | `/mode` | Choose Auto (default), Manual, or Bypass. Shift+Tab cycles Auto and Manual when idle. |
 | `/permissions` | Manage project access and rules, and review recently blocked actions |
 | `/sessions` | Browse saved sessions |
-| `/queue` | Manage individual follow-ups: edit, delete, reorder, retry, Steer, or toggle default queuing (also Ctrl+Q) |
+| `/queue` | Edit, reorder, or resume follow-up messages (also Ctrl+Q) |
 | `/rewind` | Restore code, conversation, or both to a previous turn (empty prompt: Esc twice) |
 | `/mem` | Browse memory (`list`, `show`, `forget`) |
 | `/mcp` | Manage MCP servers |

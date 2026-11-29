@@ -118,7 +118,7 @@ export function parseCommand(input: string): CommandResult | null {
           "  /effort [value]  — Set reasoning_effort (off | cycle | <value>)",
           "  /mem             — Browse memory (list/show/forget)",
           "  /sessions        — Browse saved sessions",
-          "  /queue           — Manage follow-up messages and Queue/Steer defaults",
+          "  /queue           — Edit, reorder, or resume follow-up messages",
           "  /rewind          — Revert files/conversation to a previous turn",
           "  /recovery        — Recover interrupted agents, artifacts, and workspaces",
           "  /serper          — Set Serper web search API key",

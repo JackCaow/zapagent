@@ -234,7 +234,6 @@ export interface AppConfig {
   /** Model choice forwarded to the local Claude Code CLI. */
   claudeModelPreference?: string
   permissionMode: PermissionMode
-  followUpMode?: "queue" | "steer"
   /** Where project shell commands run. "local" (default) uses the host OS
    *  sandbox. "vm" (zapVM) is currently disabled and treated as "local";
    *  see VM_EXECUTION_ENABLED in execution-environment.ts. */
@@ -405,7 +404,6 @@ export function getDefaultConfig(): AppConfig {
   return {
     providers,
     active,
-    followUpMode: "queue",
     executionBackend: "local",
     allowUnsandboxedCommands: true,
     autoAllowSandboxedCommands: true,
@@ -433,6 +431,7 @@ export function getDefaultConfig(): AppConfig {
  *
  *  Callers can rely on the result so read paths don't need defensive checks. */
 function normalize(config: AppConfig): AppConfig {
+  const { followUpMode: _legacyFollowUpMode, ...current } = config as AppConfig & { followUpMode?: unknown }
   const defaults = getDefaultConfig()
   const providers = (config.providers ?? [])
     .map((p, index) => normalizeProvider(p, index))
@@ -451,10 +450,9 @@ function normalize(config: AppConfig): AppConfig {
   }
   const compaction = isRecord(config.compaction) ? config.compaction : defaults.compaction
   return {
-    ...config,
+    ...current,
     providers,
     promptProfile: resolvePromptProfile(config.promptProfile),
-    followUpMode: config.followUpMode === "steer" ? "steer" : "queue",
     executionBackend: config.executionBackend === "vm" ? "vm" : "local",
     allowUnsandboxedCommands: config.allowUnsandboxedCommands !== false,
     autoAllowSandboxedCommands: config.autoAllowSandboxedCommands !== false,

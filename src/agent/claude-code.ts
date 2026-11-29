@@ -32,6 +32,7 @@ interface Options {
   onEvent: (event: AgentEvent) => void
   onModel?: (identity: ExternalModelIdentity) => void
   onAccepted?: () => void
+  onSubmitted?: () => void
 }
 
 async function approveClaudeTool(
@@ -124,6 +125,7 @@ export async function promptClaudeCode(options: Options): Promise<AcpTurnResult 
     }
     let initializing = options.onModel ? randomUUID() : undefined
     if (initializing) send({ type: "control_request", request_id: initializing, request: { subtype: "initialize" } })
+    options.onSubmitted?.()
     sendUser()
     const blocks = new Map<number, { id: string; kind: "text" | "thinking"; streamed: boolean }>()
     const finalIds: { id: string; kind: "text" | "thinking" }[] = []
@@ -149,7 +151,10 @@ export async function promptClaudeCode(options: Options): Promise<AcpTurnResult 
           reportModel(event.message?.model)
         }
       }
-      if (!accepted && (event.type === "assistant" || event.type === "system" && event.subtype === "init")) {
+      if (!accepted && !event.parent_tool_use_id && (event.type === "assistant"
+        || event.type === "stream_event" && event.event?.type === "message_start"
+        || event.type === "control_request" && event.request?.subtype === "can_use_tool"
+        || event.type === "result" && !event.is_error && event.subtype === "success")) {
         accepted = true
         options.onAccepted?.()
       }

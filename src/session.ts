@@ -78,12 +78,13 @@ export interface SessionLog {
   /** Optional model-facing text used for restore when `text` is a compact
    *  display form (for example a long-paste placeholder). */
   restoreText?: string
+  steered?: boolean
   /** Subagent nesting chain. Absent for root events. Propagated end-to-end
    *  (JSONL → parse → UI) so reloaded sessions fold the same way as live ones. */
   agentPath?: string[]
 }
 
-type SessionLogOptions = Pick<SessionLog, "restore" | "restoreText" | "permissionBlock">
+type SessionLogOptions = Pick<SessionLog, "restore" | "restoreText" | "permissionBlock" | "steered"> & { queueMessageId?: string }
 
 /** Whether replaying this display log through SessionWriter consumes one
  *  persisted journal position. Shared with restore UI mapping so checkpoint
@@ -424,7 +425,8 @@ class SessionWriter {
       if (images?.length) message.images = images
       entry = {
         ...baseEntry(this.lastUuid, uuid, this.sessionId),
-        promptId: randomUUID(),
+        promptId: options?.queueMessageId ?? randomUUID(),
+        ...(options?.steered ? { zapSteered: true } : {}),
         type: "user",
         message,
         permissionMode: "default",
@@ -715,6 +717,10 @@ export function appendLog(
   const wrote = currentWriter.appendLog(type, text, tool, images, agentPath, options)
   if (!wrote) return null
   const idx = journalLogIndex++
+  if (options?.queueMessageId) {
+    currentWriter.flush()
+    if (currentWriter.getPendingWriteCount() > 0) return null
+  }
   return idx
 }
 
@@ -1160,6 +1166,7 @@ export function setActiveSession(
     const wrote = nextWriter.appendLog(log.type, log.text, log.tool, log.images, log.agentPath, {
       restore: log.restore,
       restoreText: log.restoreText,
+      steered: log.steered,
       permissionBlock: log.permissionBlock,
     })
     if (wrote) nextJournalLogIndex++
@@ -1350,6 +1357,7 @@ export function parseSessionJsonl(raw: string): SessionLog[] {
         if (typeof content === "string") {
           const text = restoreText.unavailable ? markUnavailableRestoreText(content) : content
           const log: SessionLog = { type: logType, text, images }
+          if (e.zapSteered === true) log.steered = true
           if (restore === false) log.restore = false
           if (restoreText.text !== undefined) log.restoreText = restoreText.text
           logs.push(log)
@@ -1576,6 +1584,20 @@ function readSavedSessionRaw(sessionId: string): string {
   } catch (error) {
     throw sessionReadError(sessionId, error)
   }
+}
+
+export function readQueueReceipts(sessionId: string): ReadonlySet<string> {
+  const receipts = new Set<string>()
+  let raw: string
+  try { raw = readSavedSessionRaw(sessionId) }
+  catch { return receipts }
+  for (const line of raw.split("\n")) {
+    try {
+      const entry = JSON.parse(line)
+      if (entry?.sessionId === sessionId && entry.type === "user" && typeof entry.promptId === "string") receipts.add(entry.promptId)
+    } catch { /* A partial row is not a receipt. */ }
+  }
+  return receipts
 }
 
 function parseSessionFileBestEffort(filePath: string): SessionLog[] {

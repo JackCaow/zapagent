@@ -137,10 +137,9 @@ React 通过 `useSyncExternalStore(subscribe, getSnapshot, getSnapshot)` 订阅�
 }
 ```
 
-API：
-- `enqueue(cmd)` / `dequeueAll()` / `peek()` / `clear()`
-- `subscribeToQueue(cb)` / `getQueueSnapshot()` / `getQueueLength()`
-- `popLastBackToInput()` —— Esc 在 queue 不空时回退最后一条到输入框
+`MessageQueue` 按会话持久化消息、领取身份和暂停原因。普通消息由 `claimNext()`
+逐条交付，Steer 由支持调整的当前回合在工具安全边界领取。两条路径都以接收回执
+更新同一列表。`/queue` 管理单条消息，停止时保留队列和草稿。
 
 ---
 
@@ -156,9 +155,8 @@ API：
 `{ kind:"task-notification", payload: xml }`。未来 cron/monitor/delegate-done
 都会接进来。
 
-`useTurnDispatcher` 在每个 turn 边界先 `drainSystemInbox()` 再处理用户
-queue——系统事件先于 user 输入交给模型，保证模型看到 state 变化再处理
-用户的反应。
+`useTurnDispatcher` 在回合边界先处理用户输入。空闲且无待发项时，才投递
+`systemInbox` 中的后台事件。失败或暂停时，收件箱保留尚未接收的事件。
 
 ---
 

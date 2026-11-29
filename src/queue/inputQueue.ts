@@ -69,8 +69,8 @@ export function getMessageQueue(): MessageQueue { return manager }
 export function getQueueActiveRunId(): string | undefined { return manager.getActiveRunId() }
 
 /** Configure once at TUI startup. Headless/ACP do not initialize a UI queue. */
-export function configureQueue(path: string, sessionId: string): void {
-  const next = new MessageQueue(path)
+export function configureQueue(path: string, sessionId: string, receipts?: (sessionId: string) => ReadonlySet<string>): void {
+  const next = new MessageQueue(path, undefined, receipts)
   next.bind(sessionId)
   manager = next
   manager.subscribe(notify)
@@ -100,9 +100,7 @@ export function hasQueue(): boolean {
 
 // ─── Write ───────────────────────────────────────────────────────────────────
 
-export function enqueue(cmd: QueuedCommand, mode?: FollowUpMode): QueueEntry {
-  return manager.enqueue(cmd, mode)
-}
+export function enqueue(cmd: QueuedCommand, mode?: FollowUpMode): QueueEntry { return manager.enqueue(cmd, mode) }
 
 /** Legacy bulk helper. Interactive delivery uses MessageQueue.claimNext and
  * canonical receipts instead of clearing pending ownership before a run. */

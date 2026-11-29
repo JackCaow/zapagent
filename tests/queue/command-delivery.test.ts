@@ -65,7 +65,7 @@ describe("queue delivery through the real slash dispatcher", () => {
     const queue = new MessageQueue()
     queue.enqueue({ text: "/review", displayForm: "/review" }); queue.enqueue({ text: "next", displayForm: "next" })
     expect(await deliverNextMessage(queue, bridge(queue, async accepted => { accepted(); return { stopped: "budget" } }))).toBe(false)
-    expect(queue.getSnapshot().map(item => [item.text, item.state])).toEqual([["next", "failed"]])
+    expect(queue.getSnapshot().map(item => [item.text, item.state])).toEqual([["next", "queued"]])
   })
 
   it("propagates a rejected agent-command promise instead of replaying accepted input", async () => {
@@ -77,7 +77,8 @@ describe("queue delivery through the real slash dispatcher", () => {
         throw new Error("model failed")
       }))).toBe(false)
       expect(queue.getSnapshot().map(item => item.text)).toEqual(acceptFirst ? ["next"] : ["/review", "next"])
-      expect(queue.getSnapshot().every(item => item.state === "failed")).toBe(true)
+      expect(queue.getSnapshot().map(item => item.state)).toEqual(acceptFirst ? ["queued"] : ["uncertain", "queued"])
+      expect(queue.isPaused()).toBe(true)
     }
   })
 })
