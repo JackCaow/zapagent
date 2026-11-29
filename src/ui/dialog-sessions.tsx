@@ -222,6 +222,7 @@ function toLogEntries(logs: SessionLog[]): LogEntry[] {
       images: l.images,
       restore: l.restore,
       restoreText: l.restoreText,
+      steered: l.steered,
       agentPath: l.agentPath,
       journalStartIndex,
       journalEndIndex,

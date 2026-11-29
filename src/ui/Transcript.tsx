@@ -199,10 +199,11 @@ export const UserMessage = memo(function UserMessage({ log, deliveryState = "acc
   const display = userMessageDisplayText(log, deliveryState)
   const isShell = log.text.trimStart().startsWith("!")
   const markerColor = isShell ? c.warning : c.accent
-  const marker = isShell ? "$ " : "› "
+  const marker = isShell ? "$ " : log.steered ? "↪ " : "› "
   return (
     <Box flexDirection="column" marginTop={1}>
       <AgentHeader log={log} />
+      {log.steered && <Text color={c.text.faint}>  This turn</Text>}
       <IndentedRow
         width={2}
         gutter={<Text color={markerColor}>{marker}</Text>}

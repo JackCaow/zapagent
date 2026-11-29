@@ -10,7 +10,7 @@ test("delivery stays busy from enqueue through receipt and cleanup, then idle", 
   queue.claimNext()
   expect(activity().busy).toBe(true)
   queue.beginRun("run")
-  queue.acknowledge(message.id, message.sessionId)
+  queue.acknowledge(message.id, message.sessionId, queue.getSnapshot().find(entry => entry.id === message.id)?.claimId)
   expect(activity().busy).toBe(true)
   expect(activity("thinking").status).toBe("thinking")
   expect(activity("writing").status).toBe("writing")
@@ -35,7 +35,7 @@ test("failed and editing heads never look like active delivery", () => {
     queue.enqueue({ text: "next", displayForm: "next" })
     if (kind === "failed") queue.fail(entry.id, "provider unavailable")
     else if (kind === "editing") queue.edit(entry.id)
-    else { queue.claimNext(); queue.acknowledge(entry.id, entry.sessionId); queue.clear() }
+    else { queue.claimNext(); queue.acknowledge(entry.id, entry.sessionId, queue.getSnapshot().find(entry => entry.id === entry.id)?.claimId); queue.clear() }
     expect(resolveTurnActivity("ready", queue.getSnapshot()).busy).toBe(false)
   }
 })

@@ -28,6 +28,7 @@ export interface AcpTurnOptions {
   /** Event path prefix for nested rendering (subagent path). */
   path?: string[];
   onEvent?: (event: AgentEvent) => void;
+  onAccepted?: () => void;
   onModelId?: (model: string) => void;
   onContextUsage?: (usage: { used: number; size: number }) => void;
 }
@@ -119,6 +120,12 @@ export class AcpAgentSession {
     const mapper = new AcpEventMapper(options.path ?? []);
     const emit = (events: AgentEvent[]) => { for (const event of events) options.onEvent?.(event); };
     let reportedModel: string | undefined;
+    let accepted = false;
+    const accept = () => {
+      if (accepted) return;
+      accepted = true;
+      options.onAccepted?.();
+    };
     const reportModel = () => {
       const modelId = this.modelId;
       if (modelId && modelId !== reportedModel) {
@@ -128,6 +135,9 @@ export class AcpAgentSession {
     };
     reportModel();
     this.turn = update => {
+      // Tool notifications are session-scoped and can complete earlier work.
+      // Current output or the matching prompt response can confirm delivery.
+      if (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk") accept();
       if (update.sessionUpdate === "config_option_update") reportModel();
       emit(mapper.map(update));
       if (update.sessionUpdate === "usage_update" && mapper.contextUsage) options.onContextUsage?.(mapper.contextUsage);
@@ -144,6 +154,7 @@ export class AcpAgentSession {
     } finally {
       this.turn = undefined;
     }
+    if (response.stopReason !== "cancelled") accept();
     emit(mapper.finish(response.stopReason));
     return {
       stopReason: response.stopReason,

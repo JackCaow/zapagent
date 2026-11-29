@@ -32,7 +32,7 @@ import {
   getProviderDisplayName,
   type AppConfig,
 } from "./config.js"
-import { cwdShort, configPath, getCurrentSessionId, getSessionPersistenceStatus, peekJournalLogIndex, appendSnapshot, readCurrentSessionLogs, resolveRestoredUsageContext, resolveUnmeasuredUsageContext, sessionLogsToMessages, type PersistedUsage } from "./session.js"
+import { cwdShort, configPath, getCurrentSessionId, getSessionPersistenceStatus, peekJournalLogIndex, appendSnapshot, readCurrentSessionLogs, readQueueReceipts, resolveRestoredUsageContext, resolveUnmeasuredUsageContext, sessionLogsToMessages, type PersistedUsage } from "./session.js"
 import { useLogs } from "./hooks/useLogs.js"
 import { useAgentRunner } from "./hooks/useAgentRunner.js"
 import { useToasts } from "./hooks/useToasts.js"
@@ -77,7 +77,7 @@ import { useMCPSubsystem } from "./hooks/useMCPSubsystem.js"
 import { useSamplingHandler } from "./hooks/useSamplingHandler.js"
 import { setMCPManager } from "./singletons.js"
 import { usePasteHandler } from "./hooks/usePasteHandler.js"
-import { useTurnDispatcher } from "./hooks/useTurnDispatcher.js"
+import { useTurnDispatcher, type SteeringTarget } from "./hooks/useTurnDispatcher.js"
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts.js"
 import { summarizeSkillsForPrompt } from "./agent/skillSummary.js"
 import { buildToolSchemaDiagnostics } from "./agent/toolDiagnostics.js"
@@ -443,12 +443,14 @@ export function App() {
   // ── Message queue subscription ──
   const [queueError, setQueueError] = useState(() => {
     try {
-      configureQueue(join(getAppDataDir(), "projects", resolveProjectDataSegment(process.cwd()), "follow-ups"), getCurrentSessionId())
+      configureQueue(join(getAppDataDir(), "projects", resolveProjectDataSegment(process.cwd()), "follow-ups"), getCurrentSessionId(), readQueueReceipts)
       return ""
     } catch (error) { return `Queue storage unavailable: ${error instanceof Error ? error.message : String(error)}` }
   })
   const inputQueue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot)
   const queueActiveRunId = useSyncExternalStore(subscribeToQueue, getQueueActiveRunId, getQueueActiveRunId)
+  const queueStore = getMessageQueue()
+  const steeringRunId = useSyncExternalStore(subscribeToQueue, queueStore.getSteeringRunId, queueStore.getSteeringRunId)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const draftBackup = useRef<{ text: string; images: PendingImage[]; pastes: Map<number, string> } | null>(null)
   const inputValueRef = useRef(inputValue)
@@ -576,7 +578,7 @@ export function App() {
 
   const status = goalRunning && (runnerStatus === "ready" || runnerStatus === "cancelled") ? "sealing" : runnerStatus
   const isAgentRunning = goalRunning || status !== "ready" && status !== "cancelled"
-  const turnActivity = resolveTurnActivity(status, inputQueue, queueActiveRunId, queueError)
+  const turnActivity = resolveTurnActivity(status, inputQueue, queueActiveRunId, queueError, queueStore.isPaused(), queueStore.getForegroundId())
   const isRunning = turnActivity.busy
 
   // Mirror the actionable next-prompt estimate into a ref so non-React
@@ -672,35 +674,44 @@ export function App() {
       restoreText?: string,
       /** Optional compact text used only for memory recall/query ranking. */
       memoryQueryText?: string,
-      onAccepted?: () => void,
+      onAccepted?: (transcriptSaved?: boolean) => void,
       continuationTaskIds?: readonly string[],
+      queueMessageId?: string,
+      onSubmitted?: () => void,
     ): Promise<unknown> => {
       turnStartLogIndexRef.current = peekJournalLogIndex()
       turnStartUiLogIndexRef.current = getUiLogCount()
       const queue = getMessageQueue()
       const runId = randomUUID()
       const steering = new Map<string, QueueEntry>()
-      queue.beginRun(runId)
-      const logUser = (display: string, full?: string, attachments?: import("../zapsdk/core/types.js").ImageContent[]) => {
+      queue.beginRun(runId, !conversationAgentId(configRef.current))
+      const logUser = (display: string, full?: string, attachments?: import("../zapsdk/core/types.js").ImageContent[], id?: string, steered?: boolean) =>
         addLog("user", display, undefined, attachments?.map(img => ({ filePath: img.filePath, source: img.source, mediaType: img.mediaType })),
-          undefined, full !== undefined ? { restoreText: full } : undefined)
-      }
+          undefined, { restoreText: full, queueMessageId: id, steered })
       try {
         const workspaceRun = access.begin(getCurrentSessionId(), runId, configRef.current.permissionMode,
           silent ? { kind: "task", ids: continuationTaskIds ?? [] } : { kind: "user" })
         return await runAgent(text, systemPrompt, images, memoryQueryText ?? displayText ?? text, {
           workspaceRun, propagateErrors: true,
           keepTurnDenials: silent,
+          onInputSubmitted: () => {
+            if (continuationTaskIds) access.consumeTasks(continuationTaskIds)
+            onSubmitted?.()
+          },
           onInputAccepted: () => {
             if (continuationTaskIds) access.consumeTasks(continuationTaskIds)
-            onAccepted?.()
             if (silent) addLog("task-notification", text)
-            else logUser(displayText ?? text, restoreText, images)
+            const saved = !silent && logUser(displayText ?? text, restoreText, images, queueMessageId)
+            onAccepted?.(queueMessageId ? saved : undefined)
           },
           hasSteering: () => queue.hasSteering(runId),
           takeSteering: () => {
             const entry = queue.claimSteering(runId)
             if (!entry) return
+            if (entry.images?.some(image => !image.content.base64)) {
+              queue.fail(entry.id, "An attached image is no longer readable. Edit the message to replace it.")
+              return
+            }
             steering.set(entry.id, entry)
             const attachments = entry.images?.map(image => image.content)
             return { id: entry.id, text: buildDispatchText(entry.text, !!attachments?.length), images: attachments }
@@ -708,10 +719,9 @@ export function App() {
           onSteeringAccepted: input => {
             const entry = steering.get(input.id)
             if (!entry) return
-            permissionManager.startTurn()
-            const warning = queue.acknowledge(entry.id, entry.sessionId)
+            const saved = logUser(entry.displayForm, entry.restoreText, entry.images?.map(image => image.content), entry.id, true)
+            const warning = queue.acknowledge(entry.id, entry.sessionId, entry.claimId, saved)
             if (warning) addLog("error", warning)
-            logUser(entry.displayForm, entry.restoreText, entry.images?.map(image => image.content))
             steering.delete(input.id)
           },
         })
@@ -811,7 +821,6 @@ export function App() {
     paused: dialog === "permissions" || dialog === "rewind" || dialog === "update" || dialog === "restoring",
     inputQueue,
     systemInboxSize,
-    followUpMode: config.followUpMode ?? "queue",
     editingMessageId,
     onEditCommitted: restoreQueueDraft,
     openQueue,
@@ -842,8 +851,8 @@ export function App() {
   // emit the rest of that batch, which React 19 rejects for useEffectEvent-based
   // useInput handlers. Defer the actual submit to the next macrotask so input
   // emission and any current render finish first.
-  const submitInputDeferred = useCallback((value: string) => {
-    setTimeout(() => { void handleSubmit(value) }, 0)
+  const submitInputDeferred = useCallback((value: string, steer?: SteeringTarget) => {
+    setTimeout(() => { void handleSubmit(value, steer) }, 0)
   }, [handleSubmit])
 
   const returnToReadOnly = useCallback(async (session?: string) => {
@@ -928,7 +937,6 @@ export function App() {
     cancelQueueEdit,
     pendingImages,
     setPendingImages,
-    restorePastedContents: (pastedContents) => paste.handleHistoryNav(pastedContents, {}),
     isRunning,
     abortRef,
     setStatus,
@@ -936,6 +944,18 @@ export function App() {
     setInputValue,
     bumpInputEpoch,
     submitInput: submitInputDeferred,
+    steerInput: value => {
+      const queue = getMessageQueue()
+      const runId = queue.getSteeringRunId()
+      if (runId) submitInputDeferred(value, { runId, sessionId: queue.getSessionId() })
+      else if (isRunning) addToast("This turn cannot receive a correction · Enter to send a follow-up", { variant: "warning" })
+    },
+    onStop: () => {
+      const queue = getMessageQueue()
+      queue.stopSteering()
+      try { queue.pause("Stopped by you") }
+      catch (error) { addToast(`Queue paused, but could not save it: ${String(error)}`, { variant: "error" }) }
+    },
     addToast,
     onClearScreen,
     exit,
@@ -1114,7 +1134,9 @@ export function App() {
 
           {!agentId && <TokenWarning contextBudget={contextBudget} />}
 
-          {dialog !== "queue" && <QueuePanel entries={inputQueue} mode={config.followUpMode ?? "queue"} active={isAgentRunning} foregroundId={turnActivity.foregroundId} />}
+          {dialog !== "queue" && <QueuePanel entries={inputQueue} active={isAgentRunning} canSteer={!!steeringRunId}
+            showShortcuts={!dialog && !pendingApproval && !pendingQuestions && !editingMessageId && !palettes.slashOpen && !palettes.fileOpen}
+            pauseReason={queueStore.getPauseReason()} foregroundId={turnActivity.foregroundId} />}
           {editingMessageId && <Text color={c.accent}>Editing queued message · Enter saves · Esc cancels · original draft is kept</Text>}
         </>
       )}
@@ -1136,7 +1158,7 @@ export function App() {
         goal={goalStatus}
         goalAttached={goalRunning}
         goalAwaitingInput={!!pendingApproval || !!pendingQuestions}
-        stopHint={inputQueue.length || editingMessageId || pendingImages.length || dialog || palettes.slashOpen || palettes.fileOpen ? "Ctrl+C to stop" : undefined}
+        stopHint={editingMessageId || dialog || palettes.slashOpen || palettes.fileOpen ? "Ctrl+C to stop" : undefined}
       />}
 
       {!inModal && pendingApproval && (
@@ -1249,8 +1271,7 @@ export function App() {
         />
       )}
       {dialog === "mem"         && <MemDialog         onCancel={closeDialog} />}
-      {dialog === "queue" && <QueueDialog queue={getMessageQueue()} entries={inputQueue} mode={config.followUpMode ?? "queue"}
-        onModeChange={mode => updateConfig({ ...configRef.current, followUpMode: mode })}
+      {dialog === "queue" && <QueueDialog queue={queueStore} entries={inputQueue}
         onEdit={editQueueMessage} onError={error => addToast(error, { variant: "error" })} onCancel={closeDialog} />}
       {dialog === "permissions" && <PermissionsDialog cwd={process.cwd()} remembered={access.remembered()}
         readOnly={config.permissionMode === "plan"} logs={logs}

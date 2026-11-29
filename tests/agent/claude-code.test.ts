@@ -20,7 +20,10 @@ it("streams native Claude output, gates tool requests and binds follow-ups to th
           say({ type: "control_response", response: { request_id: m.request_id, subtype: "success", response: { account: { apiProvider: "bedrock" } } } })
         } else if (m.type === "user") {
           say({ type: "system", subtype: "init", session_id: session, model: "configured-model" })
-          if (m.message.content[0].text === "hang") return
+          if (m.message.content[0].text === "hang") {
+            say({type:"stream_event",event:{type:"message_start",message:{model:"configured-model"}}})
+            return
+          }
           if (m.message.content[0].text.startsWith("{")) {
             say({type:"control_request", request_id:"r", request:JSON.parse(m.message.content[0].text)})
             return

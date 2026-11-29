@@ -12,7 +12,7 @@ function isCommand(text: string): boolean {
 }
 
 export type FollowUpMode = "queue" | "steer"
-export type QueueState = "queued" | "dispatching" | "editing" | "failed" | "accepted"
+export type QueueState = "queued" | "dispatching" | "editing" | "failed" | "uncertain" | "accepted"
 export interface QueueEntry extends QueuedCommand {
   id: string
   sessionId: string
@@ -22,7 +22,11 @@ export interface QueueEntry extends QueuedCommand {
   error?: string
   beforeEdit?: "queued" | "failed"
   editVersion?: string
+  claimId?: string
+  foreground?: true
 }
+
+type QueueJournal = { entries: readonly QueueEntry[]; pauseReason?: string; legacy?: boolean }
 
 function freezeEntry(entry: QueueEntry): QueueEntry {
   const copy = structuredClone(entry)
@@ -43,7 +47,9 @@ function validEntry(value: unknown, sessionId: string): value is QueueEntry {
     && (entry.beforeEdit === undefined || entry.beforeEdit === "queued" || entry.beforeEdit === "failed")
     && (entry.editVersion === undefined || typeof entry.editVersion === "string")
     && ["queue", "steer"].includes(entry.mode)
-    && ["queued", "dispatching", "editing", "failed", "accepted"].includes(entry.state)
+    && (entry.claimId === undefined || typeof entry.claimId === "string")
+    && (entry.foreground === undefined || entry.foreground === true)
+    && ["queued", "dispatching", "editing", "failed", "uncertain", "accepted"].includes(entry.state)
     && (entry.pastedContents === undefined || (!!entry.pastedContents && typeof entry.pastedContents === "object"
       && !Array.isArray(entry.pastedContents) && Object.values(entry.pastedContents).every(text => typeof text === "string")))
     && (entry.images === undefined || (Array.isArray(entry.images) && entry.images.every(image =>
@@ -58,130 +64,162 @@ function validEntry(value: unknown, sessionId: string): value is QueueEntry {
  * Storage writes precede ordinary mutations. Ambiguous crash recovery is held
  * for explicit review rather than automatically repeating potentially applied work. */
 export class MessageQueue {
-  private threads = new Map<string, readonly QueueEntry[]>()
+  private threads = new Map<string, QueueJournal>()
   private sessionId = "default"
-  private activeRunId?: string
+  private run?: { id: string; steering: boolean }
+  private foregroundId?: string
   private listeners = new Set<() => void>()
   private snapshot: readonly QueueEntry[] = Object.freeze([])
 
   constructor(private readonly directory?: string,
-    private readonly write: (path: string, contents: string) => void = writeFileAtomic) {}
+    private readonly write: (path: string, contents: string) => void = writeFileAtomic,
+    private readonly receipts?: (sessionId: string) => ReadonlySet<string>) {}
 
   getSnapshot = (): readonly QueueEntry[] => this.snapshot
   getSessionId = (): string => this.sessionId
-  getActiveRunId = (): string | undefined => this.activeRunId
+  getActiveRunId = (): string | undefined => this.run?.id
+  getSteeringRunId = (): string | undefined => this.run?.steering ? this.run.id : undefined
+  getPauseReason = (): string | undefined => this.threads.get(this.sessionId)?.pauseReason
+  getForegroundId = (): string | undefined => this.foregroundId
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
 
   bind(sessionId: string, resumeFrom?: string): void {
-    if (this.activeRunId) throw new Error("Cannot change queue session during an active run")
+    if (this.run) throw new Error("Cannot change queue session during an active run")
     const threads = new Map(this.threads)
     if (resumeFrom && resumeFrom !== sessionId) {
-      const entries = threads.get(resumeFrom) ?? this.read(resumeFrom)
       // A restore is a new journal/fork, potentially in another live TUI.
       // Never consume another writer's queue or automatically execute a copy.
-      threads.set(sessionId, this.recover(entries, sessionId))
+      threads.set(sessionId, this.recover(threads.get(resumeFrom) ?? this.read(resumeFrom), sessionId, resumeFrom))
     } else if (!threads.has(sessionId)) {
-      threads.set(sessionId, this.recover(this.read(sessionId), sessionId))
+      threads.set(sessionId, this.recover(this.read(sessionId), sessionId, sessionId))
     }
+    this.foregroundId = undefined
     this.commit(threads, sessionId)
   }
 
-  enqueue(command: QueuedCommand, mode: FollowUpMode = "queue"): QueueEntry {
-    const steer = mode === "steer" && this.activeRunId && !isCommand(command.text)
+  enqueue(command: QueuedCommand, mode: FollowUpMode = "queue", expectedRunId?: string, foreground = false): QueueEntry {
+    if (mode === "steer" && (isCommand(command.text) || (!expectedRunId && !this.getSteeringRunId()))) {
+      throw new Error("This turn cannot receive a correction. Press Enter to send it as a follow-up.")
+    }
+    const targetRunId = mode === "steer" && (!expectedRunId || expectedRunId === this.getSteeringRunId())
+      ? this.getSteeringRunId() : undefined
     const entry = freezeEntry({ ...command, id: randomUUID(), sessionId: this.sessionId,
-      state: "queued", mode: steer ? "steer" : "queue", targetRunId: steer ? this.activeRunId : undefined })
-    this.update([...this.snapshot, entry])
+      state: "queued", mode, targetRunId,
+      foreground: foreground && !this.run && !this.foregroundId && mode === "queue" ? true : undefined })
+    const oldForeground = this.foregroundId
+    if (entry.foreground) this.foregroundId = entry.id
+    try { this.update([...this.snapshot, entry]) }
+    catch (error) { this.foregroundId = oldForeground; throw error }
     return entry
   }
 
-  beginRun(id: string): void {
-    if (this.activeRunId) throw new Error("A queue run is already active")
-    this.activeRunId = id
+  beginRun(id: string, steering = true): void {
+    if (this.run) throw new Error("A queue run is already active")
+    this.run = { id, steering }
+    this.notify()
+  }
+
+  stopSteering(): void {
+    if (!this.run?.steering) return
+    this.run.steering = false
     this.notify()
   }
 
   endRun(id: string): void {
-    if (this.activeRunId !== id) return
-    this.activeRunId = undefined
+    if (this.run?.id !== id) return
+    this.run = undefined
     if (!this.snapshot.some(entry => entry.targetRunId === id)) { this.notify(); return }
-    try {
-      this.update(this.snapshot.map(entry => entry.targetRunId !== id ? entry : { ...entry,
-        mode: "queue", targetRunId: undefined,
-        state: entry.state === "dispatching" ? "failed" : entry.state,
-        error: entry.state === "dispatching" ? "Steer delivery was interrupted; review before retrying." : entry.error }))
-    } catch (error) {
-      // Ownership ended even if saving pending Steer recovery failed. Do not
-      // leave subscribers displaying a run that no longer exists.
-      this.notify()
-      throw error
-    }
+    this.hold(this.snapshot.map(entry => entry.targetRunId !== id ? entry : { ...entry, targetRunId: undefined,
+      state: entry.state === "dispatching" ? "uncertain" : entry.state,
+      claimId: undefined,
+      error: entry.state === "dispatching" ? "Check whether the correction reached the turn before sending again." : entry.error }))
   }
 
-  /** True while a failed message at the head blocks everything behind it. */
-  isPaused(): boolean { return isQueuePaused(this.snapshot) }
+  isPaused(): boolean { return isQueuePaused(this.snapshot, this.getPauseReason()) }
 
-  /** Drop every failed message so the rest of the queue can run. Entries that are
-   *  being sent or edited are left alone. Returns how many were removed. */
-  discardFailed(): number {
-    const kept = this.snapshot.filter(entry => entry.state !== "failed")
-    const removed = this.snapshot.length - kept.length
-    if (removed) this.update(kept)
-    return removed
+  canResume(): boolean {
+    return !!this.getPauseReason() && !isQueuePaused(this.snapshot) && !this.snapshot.some(entry => entry.state === "uncertain")
+  }
+
+  resume(): boolean {
+    if (!this.canResume()) return false
+    this.update(this.snapshot, null)
+    return true
   }
 
   claimNext(): QueueEntry | undefined {
-    const first = this.snapshot.find(entry => entry.state !== "accepted")
-    return first?.state === "queued" ? this.change(first.id, { state: "dispatching", mode: "queue", targetRunId: undefined }) : undefined
+    if (this.run || this.snapshot.some(entry => entry.state === "dispatching")) return undefined
+    const foreground = this.snapshot.find(entry => entry.id === this.foregroundId)
+    const first = foreground ?? (this.getPauseReason() ? undefined : this.snapshot.find(entry => entry.state !== "accepted"))
+    if (first?.state !== "queued" || first.mode !== "queue") return undefined
+    const claim = this.change(first.id, { state: "dispatching", claimId: randomUUID() })
+    if (foreground) this.foregroundId = undefined
+    return claim
   }
 
   hasSteering(runId: string): boolean {
-    return this.activeRunId === runId && this.snapshot.some(entry => entry.state === "queued" && entry.mode === "steer" && entry.targetRunId === runId)
+    return this.getSteeringRunId() === runId && this.snapshot.some(entry => entry.state === "queued" && entry.targetRunId === runId)
   }
 
   claimSteering(runId: string): QueueEntry | undefined {
-    if (this.activeRunId !== runId) return
+    if (this.getSteeringRunId() !== runId) return
     const entry = this.snapshot.find(item => item.state === "queued" && item.mode === "steer" && item.targetRunId === runId)
-    return entry ? this.change(entry.id, { state: "dispatching" }) : undefined
+    return entry ? this.change(entry.id, { state: "dispatching", claimId: randomUUID() }) : undefined
   }
 
-  acknowledge(id: string, sessionId: string): string | undefined {
+  acknowledge(id: string, sessionId: string, claimId: string | undefined, transcriptSaved = true): string | undefined {
     const entry = this.snapshot.find(item => item.id === id && item.sessionId === sessionId)
-    if (!entry || entry.state !== "dispatching") return
-    try { this.update(this.snapshot.filter(item => item.id !== id)) }
+    if (!entry || entry.state !== "dispatching" || !claimId || entry.claimId !== claimId) return
+    const accepted = this.snapshot.map(item => item.id === id ? { ...item, state: "accepted" as const } : item)
+    try { this.update(transcriptSaved ? this.snapshot.filter(item => item.id !== id) : accepted) }
     catch (error) {
       // Input is already in the canonical conversation. Even if the queue
       // receipt cannot be saved, NEVER make it retryable in this process.
       const warning = `Accepted, but queue receipt could not be saved: ${error instanceof Error ? error.message : String(error)}`
-      const entries = Object.freeze(this.snapshot.map(item => item.id === id
-        ? freezeEntry({ ...item, state: "accepted", error: warning }) : item))
-      this.threads.set(this.sessionId, entries)
+      const entries = Object.freeze(accepted.map(freezeEntry))
+      this.threads.set(this.sessionId, { entries, pauseReason: this.getPauseReason() })
       this.snapshot = entries
       this.notify()
       return warning
     }
   }
 
-  fail(id: string, error: string): void {
-    this.hold(this.snapshot.map(entry => entry.id === id ? { ...entry, state: "failed", error,
-      mode: "queue", targetRunId: undefined } : entry))
+  fail(id: string, error: string, uncertain = false, claimId?: string): void {
+    const entry = this.snapshot.find(item => item.id === id)
+    if (!entry || (claimId && (entry.state !== "dispatching" || entry.claimId !== claimId))) return
+    this.hold(this.snapshot.map(entry => entry.id === id ? { ...entry, state: uncertain ? "uncertain" : "failed", error,
+      claimId: undefined, mode: "queue", targetRunId: undefined } : entry))
   }
   pause(error: string): void {
-    this.hold(this.snapshot.map(entry => entry.state === "editing" ? { ...entry, beforeEdit: "failed",
-      mode: "queue", targetRunId: undefined, error } : ["queued", "dispatching"].includes(entry.state)
-      ? { ...entry, state: "failed", mode: "queue", targetRunId: undefined, error } : entry))
+    const armed = this.foregroundId !== undefined
+    this.foregroundId = undefined
+    if (!this.getPauseReason() && this.snapshot.some(entry => entry.state !== "accepted")) this.hold(this.snapshot, error)
+    else if (armed) this.notify()
   }
   retry(id: string): boolean {
-    if (this.snapshot.find(entry => entry.id === id)?.state !== "failed") return false
-    return !!this.change(id, { state: "queued", error: undefined })
+    const failed = this.snapshot.find(entry => entry.id === id)
+    if (failed?.state !== "failed") return false
+    const { entry, unreadable } = hydrateEntryImages(failed)
+    return !unreadable.length && this.requeue(entry, { images: entry.images })
+  }
+  canSteer(entry: QueueEntry): boolean {
+    return entry.state === "queued" && (entry.mode === "steer" || !!this.getSteeringRunId() && !isCommand(entry.text))
   }
   steer(id: string): boolean {
     const entry = this.snapshot.find(item => item.id === id)
-    if (!this.activeRunId || !entry || !["queued", "failed"].includes(entry.state)
-      || isCommand(entry.text)) return false
-    return !!this.change(id, { mode: "steer", state: "queued", error: undefined, targetRunId: this.activeRunId })
+    if (!entry || !this.canSteer(entry)) return false
+    if (entry.mode === "steer") return !!this.change(id, { mode: "queue", targetRunId: undefined })
+    const runId = this.getSteeringRunId()
+    return runId !== undefined && !!this.change(id, { mode: "steer", targetRunId: runId })
+  }
+  resend(id: string): boolean {
+    const entry = this.snapshot.find(item => item.id === id)
+    return entry?.state === "uncertain" && this.requeue(entry, {
+      id: randomUUID(), mode: "queue", targetRunId: undefined, claimId: undefined,
+    })
   }
   remove(id: string): boolean {
     const entry = this.snapshot.find(item => item.id === id)
@@ -213,74 +251,95 @@ export class MessageQueue {
     const entry = this.snapshot.find(item => item.id === id)
     if (entry?.state !== "editing") return false
     if (expectedEditVersion && entry.editVersion !== expectedEditVersion) return false
-    const steer = !!this.activeRunId && entry.targetRunId === this.activeRunId && !isCommand(command.text)
-    this.change(id, { ...command, images: command.images, pastedContents: command.pastedContents, restoreText: command.restoreText,
-      state: "queued", beforeEdit: undefined, editVersion: undefined, error: undefined,
-      mode: steer ? entry.mode : "queue", targetRunId: steer ? this.activeRunId : undefined })
-    return true
+    const mode = isCommand(command.text) ? "queue" : entry.mode
+    return this.requeue(entry, { ...command, images: command.images, pastedContents: command.pastedContents, restoreText: command.restoreText,
+      beforeEdit: undefined, editVersion: undefined,
+      mode, targetRunId: mode === "steer" ? entry.targetRunId : undefined })
   }
-  clear(): void { if (this.snapshot.length) this.update([]) }
+  clear(): void { if (this.snapshot.length || this.getPauseReason()) this.update([], null) }
+
+  private requeue(entry: QueueEntry, fields: Partial<QueueEntry>): boolean {
+    const oldForeground = this.foregroundId
+    if (entry.foreground && (fields.mode ?? entry.mode) === "queue") {
+      if (oldForeground && oldForeground !== entry.id) return false
+      this.foregroundId = fields.id ?? entry.id
+    }
+    try {
+      this.update(this.snapshot.map(item => item.id === entry.id ? { ...item, state: "queued", error: undefined, ...fields } : item))
+      return true
+    } catch (error) { this.foregroundId = oldForeground; throw error }
+  }
 
   private change(id: string, fields: Partial<QueueEntry>): QueueEntry | undefined {
     if (!this.snapshot.some(entry => entry.id === id)) return
     this.update(this.snapshot.map(entry => entry.id === id ? { ...entry, ...fields } : entry))
     return this.snapshot.find(entry => entry.id === id)
   }
-  private update(entries: readonly QueueEntry[]): void {
+  private update(entries: readonly QueueEntry[], reason?: string | null): void {
     const threads = new Map(this.threads)
-    threads.set(this.sessionId, Object.freeze(entries.map(freezeEntry)))
+    threads.set(this.sessionId, { entries: Object.freeze(entries.map(freezeEntry)),
+      pauseReason: entries.some(entry => entry.state !== "accepted") ? reason === null ? undefined : reason ?? this.getPauseReason() : undefined })
     this.commit(threads, this.sessionId)
   }
-  private hold(entries: readonly QueueEntry[]): void {
-    try { this.update(entries) }
+  private hold(entries: readonly QueueEntry[], reason?: string): void {
+    try { this.update(entries, reason) }
     catch (error) {
       // Safety transitions must take effect even with a full disk. A later
       // successful enqueue must not revive messages paused by an interruption.
       this.snapshot = Object.freeze(entries.map(freezeEntry))
-      this.threads.set(this.sessionId, this.snapshot)
+      this.threads.set(this.sessionId, { entries: this.snapshot, pauseReason: reason ?? this.getPauseReason() })
       this.notify()
       throw error
     }
   }
-  private commit(threads: Map<string, readonly QueueEntry[]>, sessionId: string): void {
+  private commit(threads: Map<string, QueueJournal>, sessionId: string): void {
     // Native journals have distinct writer IDs. Per-journal files avoid two
     // concurrent TUI instances overwriting each other's pending messages.
-    if (this.directory) this.write(this.path(sessionId), JSON.stringify({ version: 1, sessionId, entries: threads.get(sessionId) ?? [] }, journalReplacer))
+    const journal = threads.get(sessionId) ?? { entries: Object.freeze([]) }
+    if (this.directory) this.write(this.path(sessionId), JSON.stringify({ version: 2, sessionId, ...journal }, journalReplacer))
     this.threads = threads
     this.sessionId = sessionId
-    this.snapshot = threads.get(sessionId) ?? Object.freeze([])
+    this.snapshot = journal.entries
+    if (!this.snapshot.some(entry => entry.id === this.foregroundId && entry.mode === "queue")) this.foregroundId = undefined
     this.notify()
   }
   private path(sessionId: string): string {
     if (!/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) throw new Error("Invalid queue session ID")
     return join(this.directory!, `${sessionId}.json`)
   }
-  private read(sessionId: string): readonly QueueEntry[] {
-    if (!this.directory || !existsSync(this.path(sessionId))) return []
+  private read(sessionId: string): QueueJournal {
+    if (!this.directory || !existsSync(this.path(sessionId))) return { entries: [] }
     const saved = JSON.parse(readFileSync(this.path(sessionId), "utf8"))
-    if (saved.version !== 1 || saved.sessionId !== sessionId || !Array.isArray(saved.entries)
+    if ((saved.version !== 1 && saved.version !== 2) || saved.sessionId !== sessionId || !Array.isArray(saved.entries)
+      || (saved.pauseReason !== undefined && typeof saved.pauseReason !== "string")
       || !saved.entries.every((entry: unknown) => validEntry(entry, sessionId))) {
       throw new Error("Invalid pending-message store; original file was not overwritten")
     }
     const entries = saved.entries as QueueEntry[]
     if (new Set(entries.map(entry => entry.id)).size !== entries.length) throw new Error("Duplicate pending-message ID")
-    return entries
+    return { entries, pauseReason: saved.pauseReason, legacy: saved.version === 1 }
   }
-  private recover(entries: readonly QueueEntry[], sessionId: string): readonly QueueEntry[] {
-    return Object.freeze(entries.filter(entry => entry.state !== "accepted").map(saved => {
-      // The journal keeps image file references only; bring the bytes back.
+  private recover(journal: QueueJournal, sessionId: string, sourceSessionId: string): QueueJournal {
+    const receipts = journal.entries.some(entry => entry.state === "dispatching" || entry.state === "uncertain")
+      ? this.receipts?.(sourceSessionId) : undefined
+    const entries = Object.freeze(journal.entries.filter(entry => entry.state !== "accepted" && !receipts?.has(entry.id)).map(saved => {
       const { entry, unreadable } = hydrateEntryImages(saved)
+      const failed = entry.state === "failed" || entry.beforeEdit === "failed"
+      const uncertain = entry.state === "dispatching" || entry.state === "uncertain" || journal.legacy && failed
       return freezeEntry({ ...entry,
-        sessionId, mode: "queue", targetRunId: undefined, state: "failed", beforeEdit: undefined, editVersion: undefined,
-        error: "Recovered pending message. Check the transcript before retrying; delivery may already have happened."
-          + (unreadable.length ? ` Image no longer readable, it would be sent without it: ${unreadable.join(", ")}` : "") })
+        sessionId, targetRunId: undefined, claimId: undefined, state: uncertain ? "uncertain" : failed || unreadable.length ? "failed" : "queued",
+        beforeEdit: undefined, editVersion: undefined,
+        error: [uncertain ? "Check the transcript before sending again. This message may have reached the agent." : entry.error,
+          unreadable.length ? `Image no longer readable: ${unreadable.join(", ")}` : ""].filter(Boolean).join(" ") || undefined })
     }))
+    return { entries, pauseReason: entries.length ? journal.pauseReason ?? "Pending messages recovered" : undefined }
   }
   private notify(): void { for (const listener of this.listeners) listener() }
 }
 
 /** The queue is paused when the first pending entry failed: delivery never skips
  *  it, so every later message waits until it is retried or removed. */
-export function isQueuePaused(entries: readonly QueueEntry[]): boolean {
-  return entries.find(entry => entry.state !== "accepted")?.state === "failed"
+export function isQueuePaused(entries: readonly QueueEntry[], pauseReason?: string): boolean {
+  const first = entries.find(entry => entry.state !== "accepted")
+  return !!first && (!!pauseReason || first.state === "failed" || first.state === "uncertain" || first.mode === "steer" && !first.targetRunId)
 }

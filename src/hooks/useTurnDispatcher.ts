@@ -2,14 +2,12 @@ import { isGoalSessionControl } from "../goal-session.js"
 import { pauseGoalsForUserInput } from "../goal-command.js"
 import { useCallback, useEffect, useRef } from "react"
 import {
-  enqueue as enqueueCommand,
-  getQueueLength,
   getQueueSnapshot,
   getMessageQueue,
   type QueuedCommand,
 } from "../queue/inputQueue.js"
-import type { FollowUpMode, QueueEntry } from "../queue/messageQueue.js"
-import { deliverNextMessage } from "../queue/delivery.js"
+import type { QueueEntry } from "../queue/messageQueue.js"
+import { createDeliveryReceipt, deliverNextMessage } from "../queue/delivery.js"
 import {
   drainSystemInbox,
   restoreSystemEvents,
@@ -63,6 +61,8 @@ export interface ToastOptions {
 
 export { isManualCompactCommand }
 
+export type SteeringTarget = { runId: string; sessionId: string }
+
 export interface UseTurnDispatcherOptions {
   isRunning: boolean
   /** A recovery dialog owns conversation/file state while open. */
@@ -75,7 +75,6 @@ export interface UseTurnDispatcherOptions {
    *  this flips non-zero — e.g. a background task completes while the agent
    *  is idle and no user input is pending. */
   systemInboxSize: number
-  followUpMode?: FollowUpMode
   editingMessageId?: string | null
   onEditCommitted?: () => void
   openQueue?: () => void
@@ -96,8 +95,10 @@ export interface UseTurnDispatcherOptions {
     silent?: boolean,
     restoreText?: string,
     memoryQueryText?: string,
-    onAccepted?: () => void,
+    onAccepted?: (transcriptSaved?: boolean) => void,
     continuationTaskIds?: readonly string[],
+    queueMessageId?: string,
+    onSubmitted?: () => void,
   ) => Promise<unknown>
 
   /** Slash-command dispatcher pre-bound with its own deps by the App. Called
@@ -137,7 +138,7 @@ export interface UseTurnDispatcherOptions {
 }
 
 export interface UseTurnDispatcherResult {
-  handleSubmit: (rawValue: string) => Promise<void>
+  handleSubmit: (rawValue: string, steer?: SteeringTarget) => Promise<void>
 }
 
 export function mergeQueuedCommandText(batch: ReadonlyArray<QueuedCommand>): string {
@@ -445,7 +446,7 @@ export function useTurnDispatcher(
         if (opts.getSessionId && getMessageQueue().getSessionId() !== opts.getSessionId()) break
         // Human steering takes precedence. Never discard events when the provider is unavailable.
         const humanPending = getQueueSnapshot().some(entry => entry.state !== "accepted")
-        const events = !humanPending && precheckProvider() ? drainSystemInbox({
+        const events = !humanPending && !getMessageQueue().isPaused() && precheckProvider() ? drainSystemInbox({
           sessionId: opts.getSessionId?.(),
         }) : []
         let deliveredEvents = false
@@ -453,28 +454,26 @@ export function useTurnDispatcher(
           const text = events.map(event => event.payload).join("\n\n")
           const session = opts.getSessionId?.()
           const ownedIds = events.flatMap(event => session && event.sessionId === session && event.taskId ? [event.taskId] : [])
-          let accepted = false
+          const receipt = createDeliveryReceipt()
           try {
             const result = await dispatchUserTurn(text, undefined, undefined, text, true, undefined, text, () => {
-              accepted = true
+              if (!receipt.accept()) return
               deliveredEvents = true
               for (const event of events) event.onDelivered?.()
-            }, ownedIds.length === events.length ? ownedIds : undefined)
+            }, ownedIds.length === events.length ? ownedIds : undefined, undefined, receipt.submit)
             if (!result || (typeof result === "object" && "stopped" in result && result.stopped !== "end_turn")) break
           } finally {
-            if (!accepted) restoreSystemEvents(events, true)
+            if (receipt.state !== "accepted") {
+              restoreSystemEvents(events, receipt.state === "submitted" ? "uncertain" : "unsent")
+            }
           }
         }
         const delivered = await deliverNextMessage(getMessageQueue(), {
           providerReady: precheckProvider,
-          dispatch: (entry, accepted) => {
+          dispatch: (entry, accepted, submitted) => {
             const images = entry.images?.map(image => image.content)
-            // Recovery reloads image bytes from disk; one that could not be
-            // read must stop the message, not go out without its image.
-            const unreadable = images?.filter(image => image.base64 === undefined).map(image => image.filePath)
-            if (unreadable?.length) throw new Error(`Queued image is no longer readable: ${unreadable.join(", ")}`)
             return dispatchUserTurn(buildDispatchText(entry.text, !!images?.length), undefined,
-              images, entry.displayForm, false, entry.restoreText, entry.displayForm, accepted)
+              images, entry.displayForm, false, entry.restoreText, entry.displayForm, accepted, undefined, entry.id, submitted)
           },
           command: async (entry, accepted) => {
             addLog("user", entry.displayForm, undefined, undefined, undefined, {
@@ -506,24 +505,23 @@ export function useTurnDispatcher(
   const compactPending = () => manualCompactInFlightRef.current
     || hasPendingManualCompact(getQueueSnapshot(), opts.editingMessageId)
 
-  const submitCommand = (command: QueuedCommand, editVersion?: string): boolean => {
-    const interrupted = pauseGoalsForUserInput(process.cwd(), getMessageQueue().getSessionId(), command.text)
-    if (interrupted.length) addToast("Goal will pause at the next safe boundary · /goal resume to continue", { duration: 3500 })
+  const submitCommand = (command: QueuedCommand, editVersion?: string, steer?: SteeringTarget): boolean => {
+    const queue = getMessageQueue()
     if (opts.editingMessageId) {
-      if (!getMessageQueue().replace(opts.editingMessageId, command, editVersion)) {
+      if (!queue.replace(opts.editingMessageId, command, editVersion)) {
         addLog("error", "Queued message changed while editing; draft was kept.")
         return false
       }
       opts.onEditCommitted?.()
     } else {
-      // A failed message at the head stops delivery. Say so, or typing looks dead.
-      const wasPaused = getMessageQueue().isPaused()
-      enqueueCommand(command, opts.followUpMode)
-      if (wasPaused) {
-        addToast("Queue paused by a failed message — this one waits. Ctrl+Q: r retry, x delete, c clear failed.", {
-          variant: "warning", duration: 8000,
-        })
-      }
+      queue.enqueue(command, steer ? "steer" : "queue", steer?.runId,
+        queue.isPaused() && !isRunning && !isDispatchingRef.current)
+      // Binding a Goal pause before the queue commit can stop the Goal even
+      // when the user's draft was never saved.
+      try {
+        const interrupted = pauseGoalsForUserInput(process.cwd(), queue.getSessionId(), command.text)
+        if (interrupted.length) addToast("Goal will pause at its next safe boundary · /goal resume to continue", { duration: 3500 })
+      } catch (error) { addLog("error", `Message saved, but Goal could not pause: ${String(error)}`) }
     }
     return true
   }
@@ -533,8 +531,9 @@ export function useTurnDispatcher(
     // before we can assemble the user message. Input panel callers don't
     // need to await this — fire-and-forget is correct for the UI flow,
     // errors surface through addLog the same as file resolution failures.
-    async (rawValue: string) => {
+    async (rawValue: string, steer?: SteeringTarget) => {
       const submitSessionId = getMessageQueue().getSessionId()
+      if (steer && submitSessionId !== steer.sessionId) return
       const draftAtSubmit = opts.getInputValue?.() ?? rawValue
       const editVersionAtSubmit = getQueueSnapshot().find(entry => entry.id === opts.editingMessageId)?.editVersion
       const submittedPasteStore = { current: new Map(pasteStoreRef.current) }
@@ -545,6 +544,10 @@ export function useTurnDispatcher(
       let { value, displayForm, modelInput } = buildSubmittedTextParts(rawValue, expandPastes)
       let pasteExpansionSource = rawValue
       if (!value && pendingImages.length === 0) return
+      if (steer && (opts.editingMessageId || (value.startsWith("/") && !looksLikeDroppedFilePath(value)))) {
+        addToast("This input cannot adjust the current turn. Press Enter to submit.", { variant: "warning" })
+        return
+      }
 
       // If the slash palette is open, Enter dispatches the highlighted
       // command directly — substituting the full command name for the typed
@@ -734,7 +737,7 @@ export function useTurnDispatcher(
       // needed for ↑ replay / queued dispatch. imageCounterRef intentionally is
       // not reset: it bridges [Image #N] placeholders to cached file paths.
       try {
-        if (!submitCommand(cmd, editVersionAtSubmit)) return
+        if (!submitCommand(cmd, editVersionAtSubmit, steer)) return
       } catch (error) {
         addLog("error", `Cannot save queued message: ${error instanceof Error ? error.message : String(error)}`)
         return
@@ -744,11 +747,7 @@ export function useTurnDispatcher(
       consumeSubmittedArtifacts(pasteStoreRef, setPendingImages, pastedContentsSnapshot, activePendingImages,
         !opts.editingMessageId && liveDraft !== draftAtSubmit ? liveDraft : "")
 
-      if (isRunning || isDispatchingRef.current) {
-        const steering = getQueueSnapshot().some(entry => entry.mode === "steer" && entry.state === "queued")
-        addToast(steering ? "Steer pending · next safe boundary" : `Queued (${getQueueLength()})`, { duration: 1500 })
-        return
-      }
+      if (isRunning || isDispatchingRef.current) return
       void dispatchTurn()
     },
     [
@@ -767,7 +766,6 @@ export function useTurnDispatcher(
       slashEntries,
       slashIdx,
       slashOpen,
-      opts.followUpMode,
       opts.editingMessageId,
       opts.onEditCommitted,
       opts.openQueue,
@@ -778,13 +776,13 @@ export function useTurnDispatcher(
 
   // Serial resolution preserves submission order and prevents a second Enter
   // from racing an asynchronous MCP render against the same editable input.
-  const handleSubmit = useCallback(async (value: string) => {
+  const handleSubmit = useCallback(async (value: string, steer?: SteeringTarget) => {
     if (submissionInFlightRef.current) {
       addToast("Message is still resolving; the current draft is kept.", { variant: "warning" })
       return
     }
     submissionInFlightRef.current = true
-    try { await handleSubmitInternal(value) }
+    try { await handleSubmitInternal(value, steer) }
     finally { submissionInFlightRef.current = false }
   }, [handleSubmitInternal, addToast])
 
@@ -795,8 +793,10 @@ export function useTurnDispatcher(
   useEffect(() => {
     if (isRunning || opts.queueError || opts.paused) return
     if (isDispatchingRef.current) return
+    const queue = getMessageQueue()
+    if (queue.isPaused() && !queue.getForegroundId()) return
     const first = getQueueSnapshot().find(entry => entry.state !== "accepted")
-    if (first?.state !== "queued" && systemInboxSize === 0) return
+    if (first?.state !== "queued" && !queue.getForegroundId() && systemInboxSize === 0) return
     void dispatchTurn()
   }, [isRunning, inputQueue, systemInboxSize, dispatchTurn, opts.queueError, opts.paused])
 

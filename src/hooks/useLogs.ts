@@ -50,7 +50,7 @@ export function useLogs() {
     images?: UserImageRef[],
     agentPath?: string[],
     // Persist restore hints and permission denial details with the journal row.
-    extra?: Partial<LogEntry>,
+    extra?: Partial<LogEntry> & { queueMessageId?: string },
   ) => {
     const id = logId++
     logIdRef.current = logId
@@ -59,15 +59,18 @@ export function useLogs() {
       restore: extra?.restore,
       restoreText: extra?.restoreText,
       permissionBlock: extra?.permissionBlock,
+      queueMessageId: extra?.queueMessageId,
+      steered: extra?.steered,
     })
     if (journalIdx !== null) logIndexMap.current.set(id, journalIdx)
     const entry: LogEntry = { type, text, id, tool, images, agentPath, ...extra }
     if (frozenRef.current) {
       pendingBufferRef.current.push(entry)
-      return
+      return journalIdx !== null
     }
     logsRef.current = [...logsRef.current, entry]
     setLogsState(logsRef.current)
+    return journalIdx !== null
   }, [])
 
   /** Pause / resume Static commits. Pass true before mounting a tall

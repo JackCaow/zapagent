@@ -10,7 +10,7 @@ import type { ApprovalCallback } from "../../tools/executor.js";
 import { acpUsage, AcpEventMapper } from "../../acp-client/event-mapper.js";
 import { inProcessTransport, stdioTransport } from "../../acp-client/connection.js";
 import { createAcpHostHandlers } from "../../acp-client/host-handlers.js";
-import { runAcpTask } from "../../acp-client/run.js";
+import { AcpAgentSession, runAcpTask } from "../../acp-client/run.js";
 import { AcpClientError } from "../../acp-client/types.js";
 import { acpAgentTool } from "../../builtin-tools/acp-agent.js";
 import { fakeAgent, text, thought } from "./fake-agent.js";
@@ -95,6 +95,29 @@ describe("AcpEventMapper", () => {
 });
 
 describe("runAcpTask (in-process agent)", () => {
+  it("does not acknowledge a prompt from a previous tool's completion", async () => {
+    const cwd = await tempDir();
+    let prompts = 0;
+    const { app } = fakeAgent({ async script(turn) {
+      if (++prompts === 1) {
+        await turn.update({ sessionUpdate: "tool_call", toolCallId: "earlier", title: "Background fixture", status: "in_progress" });
+        return;
+      }
+      await turn.update({ sessionUpdate: "tool_call_update", toolCallId: "earlier", status: "completed" });
+      throw new Error("disconnected before processing the new prompt");
+    } });
+    const session = await AcpAgentSession.start({ spec, cwd, transport: inProcessTransport(app),
+      handlers: createAcpHostHandlers({ agentId: "fake", cwd }) });
+    try {
+      await session.prompt("Start the fixture job");
+      let receipts = 0;
+      await expect(session.prompt("Next task", { onAccepted: () => { receipts++; } })).rejects.toThrow();
+      expect(receipts).toBe(0);
+    } finally {
+      await session.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
   it("initializes with fs capabilities, applies setup, maps updates and returns the report", async () => {
     const cwd = await tempDir();
     try {

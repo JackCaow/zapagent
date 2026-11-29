@@ -33,14 +33,14 @@ describe("config persistence", () => {
       expect(loadAppConfig(path).providers[0]).toMatchObject({ protocol: "openai-responses", extraRequestParams: { reasoning_effort: "high" } })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
-  it("persists Queue/Steer defaults and normalizes invalid modes to Queue", () => {
+  it("ignores and removes the legacy default follow-up mode", () => {
     const dir = makeTmpDir(), path = join(dir, "config.json")
     try {
-      expect(getDefaultConfig().followUpMode).toBe("queue")
-      saveAppConfig(path, { ...getDefaultConfig(), followUpMode: "steer" })
-      expect(loadAppConfig(path).followUpMode).toBe("steer")
-      writeFileSync(path, JSON.stringify({ ...getDefaultConfig(), followUpMode: "invalid" }))
-      expect(loadAppConfig(path).followUpMode).toBe("queue")
+      writeFileSync(path, JSON.stringify({ ...getDefaultConfig(), followUpMode: "steer" }))
+      const config = loadAppConfig(path)
+      expect("followUpMode" in config).toBe(false)
+      saveAppConfig(path, config)
+      expect(readFileSync(path, "utf8")).not.toContain("followUpMode")
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
   it("consumes resident VM credentials without leaving them for child tools", () => {

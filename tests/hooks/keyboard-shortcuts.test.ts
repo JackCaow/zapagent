@@ -30,8 +30,8 @@ describe("resolveEscapeAction", () => {
     expect(resolveEscapeAction({ ...idle, isRunning: true, queueLength: 3 })).toBe("interrupt")
   })
 
-  test("idle Esc opens the queue manager when entries exist", () => {
-    expect(resolveEscapeAction({ ...idle, queueLength: 1 })).toBe("open-queue")
+  test("idle Esc leaves queued work alone", () => {
+    expect(resolveEscapeAction({ ...idle, queueLength: 1 })).toBe("none")
   })
 
   test("palettes dismiss before anything else, running or not", () => {
@@ -43,8 +43,8 @@ describe("resolveEscapeAction", () => {
     expect(resolveEscapeAction({ ...idle, dialogActive: true, isRunning: true, queueLength: 2 })).toBe("none")
   })
 
-  test("attachments clear before interrupt, and idle Esc with nothing to do is a no-op", () => {
-    expect(resolveEscapeAction({ ...idle, isRunning: true, pendingImages: 1 })).toBe("clear-attachments")
+  test("a running turn takes stop priority over draft attachments", () => {
+    expect(resolveEscapeAction({ ...idle, isRunning: true, pendingImages: 1 })).toBe("interrupt")
     expect(resolveEscapeAction(idle)).toBe("none")
   })
 })

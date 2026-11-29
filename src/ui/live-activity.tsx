@@ -122,13 +122,13 @@ export interface LiveActivityProps {
   termWidth: number
   pendingTools: LogEntry[]
   lastCompletedTool?: LogEntry
-  /** Esc may be occupied by a queue editor, palette, or attachment. */
+  /** Esc may be occupied by a queue editor or palette. */
   stopHint?: string
 }
 
 const STATUS_LABELS: Record<string, string> = {
   ready: "", cancelled: "", thinking: "Thinking", writing: "Replying", compacting: "Compacting",
-  sending: "Sending", working: "Working", preparing: "Preparing request",
+  sending: "Sending", working: "Working", preparing: "Preparing request", stopping: "Stopping",
 }
 
 function statusLabel(status: string, activeTool: string): string {
@@ -218,7 +218,8 @@ export const LiveActivity = memo(function LiveActivity({
   const spinner = goalActive ? spinnerFrames[spinIdx % spinnerFrames.length] : SPINNER_FRAMES[spinIdx % SPINNER_FRAMES.length]
   const toolsSegment = formatPendingToolsLabel(pendingTools)
   let primaryLabel = toolsSegment || statusLabel(status, activeTool)
-  if (awaitingApproval) primaryLabel = "Waiting for your approval"
+  if (status === "stopping") primaryLabel = "Stopping"
+  else if (awaitingApproval) primaryLabel = "Waiting for your approval"
   else if (toolsSegment && externalAgent) primaryLabel = `Awaiting ${externalAgent} · ${toolsSegment}`
   const copy = buildLiveActivityCopy({
     primaryLabel,

@@ -49,11 +49,11 @@ describe("queue journal and inline image bytes (#39)", () => {
     const second = new MessageQueue(dir)
     second.bind("s1")
     const recovered = second.getSnapshot()[0]!
-    expect(recovered.state).toBe("failed")
+    expect(recovered.state).toBe("queued")
     expect(recovered.images?.[0]?.content.filePath).toBe(file)
     expect(recovered.images?.[0]?.content.base64).toBe(PNG.toString("base64"))
     expect(recovered.images?.[0]?.content.source).toBe("clipboard")
-    expect(recovered.error).not.toContain("no longer readable")
+    expect(recovered.error).toBeUndefined()
   })
 
   it("says so on the entry when a recovered image file is gone", () => {
@@ -81,7 +81,7 @@ describe("queue journal and inline image bytes (#39)", () => {
     // Editing reads the entry straight from the queue snapshot.
     expect(second.edit(id)?.images?.[0]?.content.base64).toBe(PNG.toString("base64"))
     second.cancelEdit(id)
-    // Steering claims a failed entry into a live run.
+    // A recovered item can be explicitly moved into a live run.
     second.beginRun("run-1")
     expect(second.steer(id)).toBe(true)
     const claimed = second.claimSteering("run-1")

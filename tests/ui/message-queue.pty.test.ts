@@ -33,7 +33,7 @@ ptyTest("real App manages independent follow-ups and Steers at a safe boundary",
   writeFileAtomic(join(root, "config.json"), JSON.stringify({
     providers: [{ id: "local", name: "Fixture", baseURL: `http://127.0.0.1:${server.port}/v1`, apiKey: "test-only",
       models: ["fixture"], contextWindow: 128000, contextWindowMode: "manual", protocol: "openai" }],
-    active: { providerId: "local", model: "fixture" }, followUpMode: "queue", maxTokens: 1024, maxSteps: 20,
+    active: { providerId: "local", model: "fixture" }, maxTokens: 1024, maxSteps: 20,
     customSystemPrompt: "Answer briefly without tools.", permissionMode: "default", serperKey: "", mcpServers: [], compaction: { auto: false, prune: false, reserved: 20000 },
   }))
   const tmux = (...args: string[]) => {
@@ -100,7 +100,7 @@ ptyTest("real App manages independent follow-ups and Steers at a safe boundary",
     await sleep(200)
     expect(capture()).toContain("waiting for HTTP response")
     for (const value of ["QUEUE_A", "QUEUE_B", "QUEUE_C"]) await send(value)
-    frames.pending = await settle(screen => screen.includes("queued · QUEUE_A") && screen.includes("queued · QUEUE_C"))
+    frames.pending = await settle(screen => screen.includes("Queued · QUEUE_A") && screen.includes("Queued · QUEUE_C"))
     // Esc cancels a slash-message edit on its first press, not the palette.
     await send("/help")
     literal("ORIGINAL_DRAFT")
@@ -131,7 +131,7 @@ ptyTest("real App manages independent follow-ups and Steers at a safe boundary",
     literal("e")
     await settle(screen => screen.includes("Editing queued message") && screen.includes("QUEUE_B"))
     key("Escape")
-    frames.cancelledEdit = await settle(screen => screen.includes("queued · QUEUE_B") && screen.includes("DRAFT_KEPT") && !screen.includes("Editing queued message"))
+    frames.cancelledEdit = await settle(screen => screen.includes("Queued · QUEUE_B") && screen.includes("DRAFT_KEPT") && !screen.includes("Editing queued message"))
     key("C-q")
     await settle(screen => screen.includes("1. QUEUE_B"))
     literal("e")
@@ -142,29 +142,23 @@ ptyTest("real App manages independent follow-ups and Steers at a safe boundary",
     await settle(screen => screen.includes("❯ QUEUE_B_EDITED"))
     await sleep(200)
     key("Enter")
-    frames.edited = await settle(screen => screen.includes("queued · QUEUE_B_EDITED") && screen.includes("DRAFT_KEPT") && !screen.includes("Editing queued message"))
+    frames.edited = await settle(screen => screen.includes("Queued · QUEUE_B_EDITED") && screen.includes("DRAFT_KEPT") && !screen.includes("Editing queued message"))
     key("C-q")
     await settle(screen => screen.includes("1. QUEUE_B_EDITED"))
     key("Down"); literal("[")
     frames.reordered = await settle(screen => screen.includes("1. QUEUE_C") && screen.includes("2. QUEUE_B_EDITED"))
     literal("s")
-    frames.steering = await settle(screen => screen.includes("Steer · waiting for a safe boundary"))
-    literal("q")
-    await settle(screen => screen.includes("Queuing off"))
+    frames.steering = await settle(screen => screen.includes("Adjust this turn · waiting"))
     key("Escape")
     await settle(screen => !screen.includes("Follow-up messages") && screen.includes("❯ DRAFT_KEPT"))
     key("C-u")
     await sleep(100)
-    await send("DEFAULT_STEER")
-    // Restore a draft without submitting it, then inspect the default mode.
+    literal("DIRECT_STEER")
+    await settle(screen => screen.includes("❯ DIRECT_STEER") && screen.includes("Ctrl+G adjust this turn"))
+    key("C-g")
+    frames.directSteer = await settle(screen => screen.includes("Adjust this turn · waiting · DIRECT_STEER"))
     literal("DRAFT_KEPT")
     await settle(screen => screen.includes("❯ DRAFT_KEPT"))
-    key("C-q")
-    frames.defaultSteer = await settle(screen => screen.includes("DEFAULT_STEER") && screen.includes("Queuing off"))
-    literal("q")
-    await settle(screen => screen.includes("Queuing on"))
-    key("Escape")
-    await settle(screen => !screen.includes("Follow-up messages") && screen.includes("DRAFT_KEPT"))
     // Release current generation. C should join the existing run; B should
     // cause its own subsequent run. A must never appear in a model request.
     release()
@@ -174,7 +168,7 @@ ptyTest("real App manages independent follow-ups and Steers at a safe boundary",
     expect(users[0]).toContain("ROOT_TASK")
     expect(users[0]).not.toContain("QUEUE_C")
     expect(users[1]).toContain("QUEUE_C")
-    expect(users[1]).toContain("DEFAULT_STEER")
+    expect(users[1]).toContain("DIRECT_STEER")
     expect(users[1]).not.toContain("QUEUE_B_EDITED")
     expect(users[2]).toContain("QUEUE_B_EDITED")
     expect(users.flat()).not.toContain("QUEUE_A")
@@ -186,8 +180,28 @@ ptyTest("real App manages independent follow-ups and Steers at a safe boundary",
     expect(idleWaiting).not.toContain("Follow-ups ·")
     await sleep(200)
     expect(capture()).toContain("waiting for HTTP response")
+    await send("DEFER_UNTIL_RESUME")
+    await settle(screen => screen.includes("Queued · DEFER_UNTIL_RESUME"))
+    literal("AFTER_STOP")
+    await settle(screen => screen.includes("❯ AFTER_STOP"))
+    key("Escape"); await sleep(200); key("Escape")
+    frames.stopped = await settle(screen => screen.includes("Queue paused") && screen.includes("❯ AFTER_STOP"))
     releaseIdle()
-    await settle(screen => screen.includes("ANSWER_4") && !screen.includes("Esc twice to stop"))
+    await settle(screen => screen.includes("(interrupted)") && !screen.includes("Esc twice to stop"))
+    expect(requests).toHaveLength(4)
+    key("Enter")
+    await settle(screen => screen.includes("ANSWER_5") && screen.includes("Queue paused"))
+    expect(requests).toHaveLength(5)
+    expect(requests[4]?.at(-1)?.content).toBe("AFTER_STOP")
+    tmux("resize-window", "-t", "queue", "-x", "34", "-y", "28")
+    frames.narrowPaused = await settle(screen => screen.includes("Queue paused") && screen.includes("Queued · DEFER_"))
+    tmux("resize-window", "-t", "queue", "-x", "140", "-y", "42")
+    key("C-q")
+    await settle(screen => screen.includes("r continue queue"))
+    literal("r")
+    key("Escape")
+    frames.resumed = await settle(screen => screen.includes("ANSWER_6") && !screen.includes("Queue paused"))
+    expect(requests[5]?.at(-1)?.content).toBe("DEFER_UNTIL_RESUME")
     literal("DRAFT_KEPT")
     await settle(screen => screen.includes("❯ DRAFT_KEPT"))
     for (const [width, height] of [[78, 32], [160, 45], [110, 36]]) {
@@ -225,7 +239,7 @@ ptyTest("real App opens provider repair behind a failed queue head without retry
   writeFileAtomic(join(root, "config.json"), JSON.stringify({
     providers: [{ id: "local", name: "Fixture", baseURL: `http://127.0.0.1:${server.port}/v1`, apiKey: "test-only",
       models: ["fixture"], contextWindow: 128000, contextWindowMode: "manual", protocol: "openai" }],
-    active: { providerId: "local", model: "fixture" }, followUpMode: "queue", maxTokens: 1024, maxSteps: 20,
+    active: { providerId: "local", model: "fixture" }, maxTokens: 1024, maxSteps: 20,
     customSystemPrompt: "", permissionMode: "default", serperKey: "", mcpServers: [],
     compaction: { auto: false, prune: false, reserved: 20000 },
   }))
@@ -258,7 +272,7 @@ ptyTest("real App opens provider repair behind a failed queue head without retry
     await send("ROOT_TASK")
     await settle(() => calls === 1)
     await send("FAILED_TASK")
-    await settle(screen => screen.includes("queued · FAILED_TASK"))
+    await settle(screen => screen.includes("Queued · FAILED_TASK"))
     tmux("send-keys", "-t", "recovery", "C-q")
     await settle(screen => screen.includes("Follow-up messages") && screen.includes("1. FAILED_TASK"))
     tmux("send-keys", "-t", "recovery", "-l", "e")
@@ -266,7 +280,7 @@ ptyTest("real App opens provider repair behind a failed queue head without retry
     release()
     await settle(screen => screen.includes("Queue: 400 fixture provider failure"))
     tmux("send-keys", "-t", "recovery", "Escape")
-    frames.failed = await settle(screen => screen.includes("failed · FAILED_TASK"))
+    frames.failed = await settle(screen => screen.includes("Queue paused") && screen.includes("Queued · FAILED_TASK"))
     expect(frames.failed).not.toContain("Editing queued message")
     const failedCalls = calls
     await send("/connect")
@@ -275,7 +289,8 @@ ptyTest("real App opens provider repair behind a failed queue head without retry
     await settle(screen => !screen.includes("Connections · /connect"))
     tmux("send-keys", "-t", "recovery", "C-q")
     frames.held = await settle(screen => screen.includes("Follow-up messages") && screen.includes("1. FAILED_TASK"))
-    expect(frames.held).toContain("Queue · separate next turn · failed")
+    expect(frames.held).toContain("Queue paused")
+    expect(frames.held).toContain("Queued")
     expect(frames.held).not.toContain("2. /connect")
     // The provider may retry the failed ROOT_TASK; repairing configuration
     // must not start another request or submit the held follow-up.

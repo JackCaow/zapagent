@@ -117,7 +117,7 @@ function collectPendingQueueImagePaths(dataDir: string): Set<string> {
     for (const file of readdirSync(directory, { withFileTypes: true })) {
       if (!file.isFile() || !file.name.endsWith(".json")) continue
       const saved = JSON.parse(readFileSync(join(directory, file.name), "utf8"))
-      if (saved?.version !== 1 || !Array.isArray(saved.entries)) {
+      if ((saved?.version !== 1 && saved?.version !== 2) || !Array.isArray(saved.entries)) {
         throw new Error("Invalid pending-message store")
       }
       for (const entry of saved.entries) {

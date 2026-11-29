@@ -59,7 +59,8 @@ export class RemoteAgentManager {
     onModelId?: (model: string) => void
     onContextUsage?: (usage: { used: number; size: number }) => void
     onStarted?: (session: AcpAgentSession) => void
-    /** Called once the agent is ready and the prompt is about to be sent. */
+    onSubmitted?: () => void
+    /** Called on evidence that the ACP agent is processing this prompt. */
     onAccepted?: () => void
   }): Promise<AcpTurnResult & { session: AcpAgentSession }> {
     if (this.busy) throw new Error("An external agent turn is already in progress")
@@ -83,10 +84,10 @@ export class RemoteAgentManager {
       if (this.live !== live) throw new Error(`${spec.id} session was closed`)
       this.turn = { signal: AbortSignal.any([options.signal, turn.signal]), approve: options.approve }
       if (options.preview) releasePreview = live.preview?.bind(options.preview, this.turn.signal, options.shell)
-      options.onAccepted?.()
+      options.onSubmitted?.()
       sent = true
       const result = await live.session.prompt(content, {
-        signal: options.signal, onEvent: options.onEvent, onContextUsage: options.onContextUsage,
+        signal: options.signal, onEvent: options.onEvent, onContextUsage: options.onContextUsage, onAccepted: options.onAccepted,
         onModelId: model => { if (this.live === live) options.onModelId?.(model) },
       })
       return { ...result, session: live.session }

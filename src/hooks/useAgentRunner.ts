@@ -582,7 +582,7 @@ export function useAgentRunner({
     images?: import("../../zapsdk/core/types.js").ImageContent[],
     memoryQueryText?: string,
     invocation?: { workspaceRun?: WorkspaceRun; permissionMode?: AppConfig["permissionMode"]; keepTurnDenials?: boolean; goalTurn?: GoalTurnInput; goalController?: AbortController; onOutcome?: (outcome: AgentOutcomeV1) => void; signal?: AbortSignal; propagateErrors?: boolean; resultSchema?: "outcome-v1" | "legacy" } & Pick<import("../../zapsdk/agent/loop.js").RunOptions,
-      "onInputAccepted" | "hasSteering" | "takeSteering" | "onSteeringAccepted">,
+      "onInputAccepted" | "hasSteering" | "takeSteering" | "onSteeringAccepted"> & { onInputSubmitted?: () => void },
   ): Promise<LoopAgentResult | undefined> => {
     const workspaceRun = invocation?.workspaceRun
     const permissionMode = workspaceRun?.mode ?? invocation?.permissionMode
@@ -675,6 +675,7 @@ export function useAgentRunner({
           saveLastOutput,
           onRunUsage: usage => recordUsage(usage, undefined, conversationCacheScope(config)),
           onInputAccepted: invocation?.onInputAccepted,
+          onInputSubmitted: invocation?.onInputSubmitted,
           checkpointTurn: checkpoint ? (() => {
             const turnStartIndex = conversation.getAllMessages().length
             const position = () => ({ journalLogIndex: turnStartLogIndexRef.current, uiLogIndex: turnStartUiLogIndexRef.current })

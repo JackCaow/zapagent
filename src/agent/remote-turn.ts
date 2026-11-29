@@ -29,6 +29,7 @@ export interface RemoteTurnDeps extends Omit<RunHandlersDeps, "preview" | "setCo
   saveLastOutput: (text: string) => void
   /** Tells the host queue the agent took the message. */
   onInputAccepted?: () => void
+  onInputSubmitted?: () => void
   /** Opens/closes the checkpoint turn, as zap's runtime does around a run,
    * so /rewind attributes the agent's fs writes to this turn. */
   checkpointTurn?: { begin: () => Promise<unknown>; end: () => Promise<unknown> }
@@ -46,7 +47,7 @@ const codexAutoInstructions = "Keep routine actions inside the project. If the u
  * Rendering reuses the regular run handlers, so the transcript looks the
  * same; zap's conversation records the exchange so switching back to zap
  * keeps the context. Throws after reporting when the turn fails. */
-export async function runRemoteTurn(deps: RemoteTurnDeps, task: string, images?: ImageContent[]): Promise<LoopAgentResult> {
+export async function runRemoteTurn(deps: RemoteTurnDeps, task: string, images?: ImageContent[]): Promise<LoopAgentResult | undefined> {
   const preview = deps.createPreview()
   const handlers = createRunHandlers({ ...deps, externalContext: true, preview, setContextTokens() {}, setContextPending() {} })
   const emitter = new AgentEventEmitter()
@@ -88,7 +89,7 @@ export async function runRemoteTurn(deps: RemoteTurnDeps, task: string, images?:
       plan: readOnly, manual, approve: deps.approve, appInstructions: nativeInstructions,
       preview: nativePreview,
       resume: previous?.cwd === deps.cwd && previous.epoch === epoch && previous.tip === deps.conversation.getTurns().at(-1) ? previous.sessionId : undefined,
-      onEvent, onAccepted,
+      onEvent, onAccepted, onSubmitted: deps.onInputSubmitted,
     }) : await remoteAgents.prompt(spec, deps.cwd,
       spec.id === "codex" ? `${nativeInstructions}\n\nUser request:\n${task}` : task, images, {
       signal: controller.signal,
@@ -97,6 +98,7 @@ export async function runRemoteTurn(deps: RemoteTurnDeps, task: string, images?:
       shell: spec.id === "codex" ? deps.workspaceShell : undefined,
       onEvent,
       onAccepted,
+      onSubmitted: deps.onInputSubmitted,
       onModelId: spec.id === "codex" ? model => {
         const identity = codexModelIdentity(model)
         if (identity && !controller.signal.aborted) deps.onModel(identity)
@@ -108,8 +110,10 @@ export async function runRemoteTurn(deps: RemoteTurnDeps, task: string, images?:
       },
     })
     const elapsedMs = acceptedAt === undefined ? 0 : performance.now() - acceptedAt
-    deps.conversation.add({ role: "user", content: task })
-    deps.conversation.add({ role: "assistant", content: `[${spec.id}] ${turn.report || "(no message)"}` })
+    if (acceptedAt !== undefined) {
+      deps.conversation.add({ role: "user", content: task })
+      deps.conversation.add({ role: "assistant", content: `[${spec.id}] ${turn.report || "(no message)"}` })
+    }
     if ("sessionId" in turn) claudeSessions.set(deps.conversation, { tip: deps.conversation.getTurns().at(-1), epoch, cwd: deps.cwd, sessionId: turn.sessionId })
     if (turn.usage) emitter.emit({ type: "run_usage", step: turn.toolCalls, ...turn.usage })
     if (!controller.signal.aborted) {
@@ -124,6 +128,8 @@ export async function runRemoteTurn(deps: RemoteTurnDeps, task: string, images?:
     // pauses follow-ups for review.
     const stopped = turn.stopReason === "max_tokens" ? "max_tokens" as const
       : turn.stopReason === "max_turn_requests" ? "max_steps" as const : undefined
+    if (turn.stopReason === "cancelled") return undefined
+    if (!stopped && turn.stopReason !== "end_turn") throw new Error(`Agent stopped (${turn.stopReason})`)
     return { text: turn.report, steps: turn.toolCalls, toolResults: [], totalUsage: usage, stopped }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

@@ -63,7 +63,7 @@ const fixture = `
 `
 
 describe("background wake-up dispatch", () => {
-  for (const mode of ["human-first", "unavailable", "failure", "during-turn"]) {
+  for (const mode of ["human-first", "unavailable", "failure", "during-turn", "disconnect"]) {
     it(`${mode} preserves delivery ownership`, () => {
       const directory = mkdtempSync(join(tmpdir(), "zap-event-dispatch-"))
       const script = `
@@ -84,9 +84,10 @@ describe("background wake-up dispatch", () => {
         const opts = { isRunning: false, inputQueue: queue.getSnapshot(), systemInboxSize: 1,
           addLog: (type, text) => { if (type === "error") errors.push(text); }, addToast: () => {}, precheckProvider: () => mode !== "unavailable",
           dispatchCommand: async () => true,
-          dispatchUserTurn: async (text, _system, _images, _display, silent, _restore, _query, accept) => {
+          dispatchUserTurn: async (text, _system, _images, _display, silent, _restore, _query, accept, _tasks, _id, submit) => {
             calls.push(silent ? "event" : "human");
             if (mode === "failure") throw new Error("not accepted");
+            if (mode === "disconnect" && silent) { submit(); throw new Error("ack lost"); }
             accept();
             if (mode === "during-turn" && calls.length === 1) pushSystemEvent({ ...event, taskId: "t2" });
             return { stopped: "end_turn" };
@@ -95,6 +96,11 @@ describe("background wake-up dispatch", () => {
           attachImageWithPlaceholder: () => {}, setInputValue: () => {}, pendingImages: [], setPendingImages: () => {}
         };
         useTurnDispatcher(opts); effects.pop()(); await new Promise(resolve => setTimeout(resolve, 25));
+        if (mode === "disconnect") {
+          queue.enqueue({ text: "human after disconnect", displayForm: "human after disconnect" });
+          useTurnDispatcher({ ...opts, inputQueue: queue.getSnapshot() });
+          effects.pop()(); await new Promise(resolve => setTimeout(resolve, 25));
+        }
         console.log(JSON.stringify({ calls, delivered, pending: getSystemInboxLength(), errors }));
       `
       try {
@@ -104,6 +110,7 @@ describe("background wake-up dispatch", () => {
         if (mode === "human-first") expect(result).toEqual({ calls: ["human", "event"], delivered: 1, pending: 0, errors: [] })
         else if (mode === "during-turn") expect(result).toEqual({ calls: ["event", "event"], delivered: 2, pending: 0, errors: [] })
         else if (mode === "failure") { expect(result.calls).toEqual(["event"]); expect(result.pending).toBe(1); expect(result.delivered).toBe(0) }
+        else if (mode === "disconnect") { expect(result.calls).toEqual(["event", "human"]); expect(result.pending).toBe(1); expect(result.delivered).toBe(0) }
         else expect(result).toEqual({ calls: [], delivered: 0, pending: 1, errors: [] })
       } finally { rmSync(directory, { recursive: true, force: true }) }
     })
