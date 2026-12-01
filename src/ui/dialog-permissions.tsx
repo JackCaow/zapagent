@@ -6,7 +6,7 @@ import { permissionManager, appLogger } from "../singletons.js"
 import { SANDBOX_ESCAPE_RULE, type AnnotatedRuleGroup, type RuleRemovalScope } from "../permissions.js"
 import type { WorkspaceChoice } from "../workspace-access.js"
 import { DialogFrame } from "./dialog-frame.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { truncateToWidth } from "./truncate.js"
 import { ToolGrantDialog } from "./dialog-tool-grant.js"
 import { buildToolGrantRules } from "../tool-grants.js"
@@ -55,6 +55,7 @@ function recentBlocks(logs: readonly SessionLog[]) {
 }
 
 export function PermissionsDialog({ cwd, remembered, readOnly, logs, availableTools, onWorkspaceChoice, onCancel }: Props) {
+  const c = useColors()
   const width = Math.max(8, useTermWidth() - 2)
   const [cursor, setCursor] = useState({ tabIndex: 0, filterIndex: 0, selected: 0 })
   const nextCursor = useRef(cursor)

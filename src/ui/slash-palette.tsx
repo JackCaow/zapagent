@@ -9,7 +9,7 @@
 //   want the palette to show curated built-ins prominently and skills
 //   below — that's a UI concern, kept here.
 import { Box, Text } from "ink"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 export interface SlashEntry {
   name: string   // includes leading "/"
@@ -21,6 +21,7 @@ export const BUILTIN_COMMANDS: SlashEntry[] = [
   { name: "/help",        desc: "Show command reference" },
   { name: "/connect",     desc: "Set up provider & API key" },
   { name: "/model",       desc: "Show or switch model" },
+  { name: "/theme",       desc: "Preview or switch the terminal theme" },
   { name: "/effort",      desc: "Set reasoning effort (off | cycle | <value>)" },
   { name: "/agent",       desc: "Talk to an external ACP agent (agy | codex) · /agent zap" },
   { name: "/mode",        desc: "Choose how Zap works (Auto by default)" },
@@ -103,6 +104,7 @@ interface Props {
 }
 
 export function SlashPalette({ entries, selected }: Props) {
+  const c = useColors()
   if (entries.length === 0) return null
   // Window the list around the selection so the palette stays at most
   // VISIBLE_ROWS tall. Bumped from 4 → 12 (2026-05-21) so the common

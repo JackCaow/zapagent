@@ -8,7 +8,7 @@ import { ProviderDirectory } from "./provider-directory.js"
 import { DialogFrame } from "./dialog-frame.js"
 import { PickerDialog } from "./dialog-picker.js"
 import { TextField } from "./text-field.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 /** Explicit linkage only: catalog selections never replace endpoint or wire ID. */
 export function ModelMetadataDialog({ modelId, onSelect, onCancel }: {
@@ -16,6 +16,7 @@ export function ModelMetadataDialog({ modelId, onSelect, onCancel }: {
   onSelect: (metadata: ProviderModelMetadata) => void
   onCancel: () => void
 }) {
+  const c = useColors()
   const [providerId, setProviderId] = useState("")
   const [catalog, setCatalog] = useState<ModelsDevProvider | null>(null)
   const [error, setError] = useState("")

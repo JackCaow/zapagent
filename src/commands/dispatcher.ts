@@ -38,6 +38,7 @@ import type { LogEntry, LogType, ToolCallInfo, UserImageRef } from "../ui/types.
 import type { SkillDefinition } from "../../zapsdk/skills/types.js"
 import type { AgentObjects } from "../agent/types.js"
 import { parseCommand } from "../commands.js"
+import { findTheme, type Theme } from "../ui/theme.js"
 import { clearQueue } from "../queue/inputQueue.js"
 import { clearSystemInbox } from "../queue/systemInbox.js"
 import {
@@ -88,6 +89,7 @@ export type DialogId =
   | "connect"
   | "model"
   | "mode"
+  | "theme"
   | "effort"
   | "sessions"
   | "queue"
@@ -115,6 +117,7 @@ export interface DispatchSlashCommandDeps {
   addLog: AddLog
   configRef: React.MutableRefObject<AppConfig>
   updateConfig: (next: AppConfig) => void
+  setTheme?: (theme: Theme) => void
   addToast: (text: string, options?: ToastOptions) => void
   /** Current in-memory transcript. Used by /copy-input to copy the latest
    *  restorable user turn, including long-paste restoreText. */
@@ -421,6 +424,17 @@ export function dispatchSlashCommand(
       }
       deps.updateConfig(next)
       deps.addToast(`model → ${cmd.value}`)
+      return true
+    }
+
+    case "theme": {
+      if (!cmd.value) {
+        deps.setDialog("theme")
+        return true
+      }
+      const theme = findTheme(cmd.value)
+      if (theme) deps.setTheme?.(theme)
+      else deps.addToast("Unknown theme. Open /theme to see the available choices.", { variant: "error" })
       return true
     }
 

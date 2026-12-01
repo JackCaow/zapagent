@@ -5,7 +5,7 @@ import type { ContextWindowMode } from "../config.js"
 import { DialogFrame } from "./dialog-frame.js"
 import { PickerDialog } from "./dialog-picker.js"
 import { TextField } from "./text-field.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 export function parseContextWindowInput(value: string): number | undefined {
   const trimmed = value.trim()
@@ -19,6 +19,7 @@ export function ContextWindowDialog({ mode, contextWindow, onSave, onCancel }: {
   onSave: (mode: ContextWindowMode, tokens: number) => void
   onCancel: () => void
 }) {
+  const c = useColors()
   const [manual, setManual] = useState(false)
   const [value, setValue] = useState(String(contextWindow))
   const [error, setError] = useState("")

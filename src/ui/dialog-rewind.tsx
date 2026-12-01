@@ -9,7 +9,7 @@ import type { Snapshot, DiffStats, RewindMode, RewindResult } from "../../zapsdk
 import { appendRewindMarkerDurable } from "../session.js"
 import type { LogEntry } from "./types.js"
 import { DialogFrame } from "./dialog-frame.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { truncateToWidth } from "./truncate.js"
 import { commandInput, isReturnInput } from "./controlled-input.js"
 
@@ -54,6 +54,7 @@ export function resolveRewindUiCutoff(logs: readonly LogEntry[], snap: Snapshot)
 }
 
 export function RewindDialog({ checkpoint, logs, onApply, onCancel, isRunning }: Props) {
+  const c = useColors()
   const snapshots = useMemo(() => checkpoint.listSnapshots(), [checkpoint])
   const diag = useMemo(() => checkpoint.getDiagnostics(), [checkpoint])
   const [idx, setIdx] = useState(snapshots.length - 1)
@@ -209,6 +210,7 @@ export function RewindDialog({ checkpoint, logs, onApply, onCancel, isRunning }:
  *  render with `bin` instead of insertion/deletion counts. Loading + error
  *  states are handled here so the parent can stay a flat render. */
 function DryRunPreview({ stats, error }: { stats: DiffStats | null; error: string | null }) {
+  const c = useColors()
   if (error) {
     return (
       <Box marginTop={1}>

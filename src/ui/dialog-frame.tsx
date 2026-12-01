@@ -5,7 +5,7 @@
 // consistent across the app.
 import { useEffect } from "react"
 import { Box, Text, useCursor } from "ink"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 /** Hide the real terminal cursor while a dialog-style component is mounted.
  *
@@ -52,6 +52,7 @@ interface Props {
 }
 
 export function DialogFrame({ title, hint, children, accentColor }: Props) {
+  const c = useColors()
   useHideNativeCursor()
   // Borderless: rely on title + accent color + indented body to convey "this
   // is a modal block", matching the slash/file palette visual language. Side

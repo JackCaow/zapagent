@@ -140,6 +140,7 @@ Watch **只读**，展示运行元数据，不展示提示词、工具参数或�
 | 你的需求 | zapAgent 提供的能力 |
 | :--- | :--- |
 | 使用自己的模型服务 | `/connect`、`/model`、`/effort`；支持 Anthropic、Chat Completions 和 Responses 协议。 |
+| 切换终端配色 | `/theme` 预览并选择，也可用 `/theme fjord` 直接切换。主题选择会自动保存。 |
 | 持续推进长任务 | 上下文压缩、项目记忆、保存的会话，以及 `/queue` 后续请求队列。 |
 | 掌握工具权限 | `/permissions`、限定范围的审批，默认使用宿主 OS 沙箱。[平台边界](docs/architecture/39-local-sandbox-default.md)。 |
 | 回到之前的工作 | `/rewind` 恢复对话、已跟踪的代码修改或两者；外部副作用和部分文件系统变化不在恢复范围内。 |

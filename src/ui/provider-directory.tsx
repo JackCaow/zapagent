@@ -8,13 +8,14 @@ import { TextField } from "./text-field.js"
 import { commandInput } from "./controlled-input.js"
 import { useTermWidth } from "./term-width.js"
 import { truncateToWidth } from "./truncate.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 interface Props { onSelect: (provider: ModelsDevConnection | null) => void; onCancel: () => void; metadataOnly?: boolean; onCodex?: () => void; onClaude?: () => void }
 
 /** Public directory data supplies vendor names and endpoints; adapters only
  * constrain which wire protocols the installed runtime actually supports. */
 export function ProviderDirectory({ onSelect, onCancel, metadataOnly = false, onCodex, onClaude }: Props) {
+  const c = useColors()
   const [providers, setProviders] = useState<ModelsDevConnection[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")

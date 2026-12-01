@@ -13,21 +13,9 @@
 //     frame.
 // Raw stdout sidesteps both: the banner is just text in scrollback
 // at the position we wrote it. Visually identical to a fresh boot.
-import { LOGO_LINES, SHORTCUTS, SLASH_INTRO } from "./logo.js"
+import { LOGO_LINES, SHORTCUTS, SLASH_INTRO, TAGLINE } from "./logo.js"
 import { VERSION } from "../version.js"
-
-// Mirrors src/ui/theme.ts — must be kept in sync when palette changes.
-const PALETTE = {
-  accent:    "#94b369",  // tundra400
-  ghost:     "#80867a",  // gray500
-  muted:     "#b3b9a5",  // gray300
-  faint:     "#9aa090",  // gray400
-  primary:   "#e5e8db",  // gray100
-  secondary: "#c8cdbc",  // gray200
-  success:   "#94b369",  // olive
-  warning:   "#dab74a",  // mustard
-  border:    "#424638",  // gray700
-}
+import { DEFAULT_THEME, type Theme } from "./theme.js"
 
 const IS_APPLE_TERMINAL = process.env.TERM_PROGRAM === "Apple_Terminal"
 
@@ -80,13 +68,16 @@ interface Opts {
   providerLabel?: string
   contextWindow?: number
   hasApiKey?: boolean
+  theme?: Theme
 }
 
 export function renderWelcomeAnsi({
   providerLabel,
   contextWindow,
   hasApiKey = true,
+  theme = DEFAULT_THEME,
 }: Opts): string {
+  const c = theme.colors
   const cols = process.stdout.columns ?? 80
   const rows = process.stdout.rows ?? 24
   const compactLogo = rows < 20
@@ -96,28 +87,28 @@ export function renderWelcomeAnsi({
 
   // Logo
   if (compactLogo) {
-    out.push(`${PAD}${fg(PALETTE.accent)}${BOLD}⚡  ZAP${RESET}`)
+    out.push(`${PAD}${fg(c.accent)}${BOLD}⚡  ZAP${RESET}`)
   } else {
     for (const line of LOGO_LINES) {
-      out.push(`${PAD}${fg(PALETTE.accent)}${line}${RESET}`)
+      out.push(`${PAD}${fg(c.accent)}${line}${RESET}`)
     }
   }
   out.push("")
-  out.push(`${PAD}${fg(PALETTE.ghost)}${ITALIC}zapAgent. Code flows.${RESET}`)
-  out.push(`${PAD}${fg(PALETTE.faint)}v${VERSION}${RESET}`)
+  out.push(`${PAD}${fg(c.text.ghost)}${ITALIC}${TAGLINE}${RESET}`)
+  out.push(`${PAD}${fg(c.text.faint)}v${VERSION}${RESET}`)
   out.push("")
 
   // Model card (right column in wide; below subtitle in stack)
   if (stack) {
-    out.push(`${PAD}${fg(PALETTE.faint)}provider  ${RESET}${fg(PALETTE.primary)}${providerLabel ?? "—"}${RESET}`)
+    out.push(`${PAD}${fg(c.text.faint)}provider  ${RESET}${fg(c.syntax.plain)}${providerLabel ?? "—"}${RESET}`)
     const ctx = fmtCtx(contextWindow)
-    if (ctx) out.push(`${PAD}${fg(PALETTE.faint)}context   ${RESET}${fg(PALETTE.muted)}${ctx}${RESET}`)
-    const statusFg = hasApiKey ? PALETTE.success : PALETTE.warning
+    if (ctx) out.push(`${PAD}${fg(c.text.faint)}context   ${RESET}${fg(c.text.muted)}${ctx}${RESET}`)
+    const statusFg = hasApiKey ? c.success : c.warning
     const statusTxt = hasApiKey ? "● ready" : "● needs api key"
-    out.push(`${PAD}${fg(PALETTE.faint)}status    ${RESET}${fg(statusFg)}${statusTxt}${RESET}`)
+    out.push(`${PAD}${fg(c.text.faint)}status    ${RESET}${fg(statusFg)}${statusTxt}${RESET}`)
     if (!hasApiKey) {
       out.push("")
-      out.push(`${PAD}${fg(PALETTE.warning)}${BOLD}▸ ${RESET}${fg(PALETTE.warning)}start by typing ${RESET}${fg(PALETTE.accent)}${BOLD}/connect${RESET}`)
+      out.push(`${PAD}${fg(c.warning)}${BOLD}▸ ${RESET}${fg(c.warning)}start by typing ${RESET}${fg(c.accent)}${BOLD}/connect${RESET}`)
     }
     out.push("")
   } else {
@@ -126,35 +117,35 @@ export function renderWelcomeAnsi({
     // below the logo to keep things simple — same content, slightly
     // different position than the React version. The raw renderer
     // doesn't try to perfectly match Ink's flex layout.
-    out.push(`${PAD}${fg(PALETTE.faint)}provider  ${RESET}${fg(PALETTE.primary)}${providerLabel ?? "—"}${RESET}`)
+    out.push(`${PAD}${fg(c.text.faint)}provider  ${RESET}${fg(c.syntax.plain)}${providerLabel ?? "—"}${RESET}`)
     const ctx = fmtCtx(contextWindow)
-    if (ctx) out.push(`${PAD}${fg(PALETTE.faint)}context   ${RESET}${fg(PALETTE.muted)}${ctx}${RESET}`)
-    const statusFg = hasApiKey ? PALETTE.success : PALETTE.warning
+    if (ctx) out.push(`${PAD}${fg(c.text.faint)}context   ${RESET}${fg(c.text.muted)}${ctx}${RESET}`)
+    const statusFg = hasApiKey ? c.success : c.warning
     const statusTxt = hasApiKey ? "● ready" : "● needs api key"
-    out.push(`${PAD}${fg(PALETTE.faint)}status    ${RESET}${fg(statusFg)}${statusTxt}${RESET}`)
+    out.push(`${PAD}${fg(c.text.faint)}status    ${RESET}${fg(statusFg)}${statusTxt}${RESET}`)
     if (!hasApiKey) {
       out.push("")
-      out.push(`${PAD}${fg(PALETTE.warning)}${BOLD}▸ ${RESET}${fg(PALETTE.warning)}start by typing ${RESET}${fg(PALETTE.accent)}${BOLD}/connect${RESET}`)
+      out.push(`${PAD}${fg(c.warning)}${BOLD}▸ ${RESET}${fg(c.warning)}start by typing ${RESET}${fg(c.accent)}${BOLD}/connect${RESET}`)
     }
     out.push("")
   }
 
   // Divider
   const dividerWidth = Math.min(64, cols - 4)
-  out.push(`${PAD}${fg(PALETTE.border)}${"─".repeat(dividerWidth)}${RESET}`)
+  out.push(`${PAD}${fg(c.border.subtle)}${"─".repeat(dividerWidth)}${RESET}`)
   out.push("")
 
   // Shortcuts header + rows
-  out.push(`${PAD}${fg(PALETTE.accent)}• ${RESET}${fg(PALETTE.secondary)}${BOLD}Shortcuts${RESET}`)
+  out.push(`${PAD}${fg(c.accent)}• ${RESET}${fg(c.text.secondary)}${BOLD}Shortcuts${RESET}`)
   for (const [k, desc] of SHORTCUTS) {
-    out.push(`${PAD}  ${fg(PALETTE.ghost)}${k.padEnd(13)}${RESET}${fg(PALETTE.faint)}${desc}${RESET}`)
+    out.push(`${PAD}  ${fg(c.text.ghost)}${k.padEnd(13)}${RESET}${fg(c.text.faint)}${desc}${RESET}`)
   }
   out.push("")
 
   // Slash commands header + rows
-  out.push(`${PAD}${fg(PALETTE.accent)}• ${RESET}${fg(PALETTE.secondary)}${BOLD}Slash commands${RESET}`)
+  out.push(`${PAD}${fg(c.accent)}• ${RESET}${fg(c.text.secondary)}${BOLD}Slash commands${RESET}`)
   for (const [cmd, desc] of SLASH_INTRO) {
-    out.push(`${PAD}  ${fg(PALETTE.accent)}${cmd.padEnd(13)}${RESET}${fg(PALETTE.faint)}${desc}${RESET}`)
+    out.push(`${PAD}  ${fg(c.accent)}${cmd.padEnd(13)}${RESET}${fg(c.text.faint)}${desc}${RESET}`)
   }
   out.push("")
 

@@ -6,7 +6,7 @@ import type { LogEntry } from "./types.js"
 import { GoalStatus } from "./goal-status.js"
 import { goalActionText, type GoalView } from "../goal-view.js"
 import type { ProviderRequestEvent } from "../../zapsdk/core/llm.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { shortAgentLabel } from "./group-logs.js"
 import { displayWidth, truncateToWidth } from "./truncate.js"
 import { getToolAlias, getToolIcon } from "./transcript-format.js"
@@ -140,6 +140,7 @@ function statusLabel(status: string, activeTool: string): string {
 export function CompactActivity({ elapsed, stopHint = "Esc twice to stop", termWidth, embedded = false }: {
   elapsed: number; stopHint?: string; termWidth: number; embedded?: boolean
 }) {
+  const c = useColors()
   return (
     <Box flexDirection="column" paddingLeft={embedded ? 0 : 2} marginTop={embedded ? 0 : 1}>
       <Text wrap="truncate-end">
@@ -159,6 +160,7 @@ export const LiveActivity = memo(function LiveActivity({
   lastCompletedTool, providerRequest, stopHint = "Esc twice to stop",
   goal, goalAttached = false, goalAwaitingInput = false,
 }: LiveActivityProps) {
+  const c = useColors()
   // Keep the 150ms animation state inside this small row. Hosting it in App
   // made every spinner tick reconcile the transcript, prompt and palettes.
   const { spinIdx, elapsed, spinnerFrames } = useSpinner(awaitingApproval ? "approval" : externalAgent && pendingTools.length ? "external-tool" : status)

@@ -69,6 +69,15 @@ interface ImportMeta {
 }
 
 declare const Bun: {
+  spawn(command: string[], options: {
+    cwd: string
+    env: NodeJS.ProcessEnv
+    terminal: { cols: number; rows: number; data(terminal: unknown, bytes: Uint8Array): void }
+  }): {
+    exited: Promise<number>
+    kill(): void
+    terminal: { write(data: string): void; close(): void } | null
+  }
   serve<T = unknown>(opts: {
     port?: number
     hostname?: string

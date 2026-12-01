@@ -5,9 +5,10 @@ import { Text, useInput } from "ink"
 import { runCodexAuth } from "../codex-auth.js"
 import { DialogFrame } from "./dialog-frame.js"
 import { PickerDialog } from "./dialog-picker.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 export function CodexLoginDialog({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: () => void }) {
+  const c = useColors()
   const [method, setMethod] = useState<"browser" | "device" | "existing" | null>(null)
   const [details, setDetails] = useState("")
   const [error, setError] = useState("")

@@ -1,6 +1,5 @@
-// Welcome banner constants. Used by Welcome.tsx (Ink) and the --help
-// output in index.tsx. ANSI helpers were dropped in the Ink migration —
-// Welcome renders via Ink's color system, not raw escapes.
+// The welcome banner and CLI help share the same tagline.
+export const TAGLINE = "Many paths. One horizon."
 
 // ANSI Shadow trimmed to 5 rows: dropped the original's top + bottom shadow
 // lines (which were just depth flourishes) so the body of each letter is

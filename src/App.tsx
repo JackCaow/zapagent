@@ -19,7 +19,9 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { getAppDataDir } from "../zapsdk/utils/platform.js"
 import { resolveProjectDataSegment } from "../zapsdk/utils/project-paths.js"
-import { c } from "./ui/theme.js"
+import { ThemeContext } from "./ui/theme-context.js"
+import type { Theme } from "./ui/theme.js"
+import { loadThemePreference, saveThemePreference } from "./ui/theme-preference.js"
 import { initHighlighter } from "./ui/highlight.js"
 initHighlighter() // fire-and-forget; harmless when shiki isn't used yet
 
@@ -117,6 +119,7 @@ import { FilePalette } from "./ui/file-palette.js"
 import { ConnectDialog } from "./ui/dialog-connect.js"
 import { WorkspaceAccess, type WorkspaceChoice } from "./workspace-access.js"
 import { ModeDialog, EffortDialog } from "./ui/dialog-config.js"
+import { ThemeDialog } from "./ui/dialog-theme.js"
 import { ModelDialog } from "./ui/dialog-model.js"
 import { StatusDialog } from "./ui/dialog-status.js"
 import { loadSessionForDialog, type DialogSessionRestore, commitSessionForDialog, replaceConversationMessages, SessionsDialog } from "./ui/dialog-sessions.js"
@@ -142,6 +145,8 @@ import {
 } from "./agent/cacheScope.js"
 
 void appLogger // explicit reference; live calls happen later via ZAPCODE_DIAG=1 paths
+
+const themePreferencePath = join(getAppDataDir(), "theme.json")
 
 type RunnerUsageState = {
   i: number
@@ -436,6 +441,18 @@ export function App() {
   // ── Toasts ──
   const { toasts, addToast } = useToasts()
   const updateCheck = useUpdateCheck()
+  const [theme, setTheme] = useState(() => loadThemePreference(themePreferencePath))
+  const c = theme.colors
+  const applyTheme = useCallback((next: Theme) => {
+    try {
+      saveThemePreference(themePreferencePath, next.id)
+    } catch (error) {
+      addToast(`Could not save the theme: ${error instanceof Error ? error.message : String(error)}`, { variant: "error" })
+      return
+    }
+    setTheme(next)
+    addToast(`Theme set to ${next.label}`)
+  }, [addToast])
 
   // ── Pending images attached to next user turn ──
   const [pendingImages, setPendingImages] = useState<import("./queue/inputQueue.js").PendingImage[]>([])
@@ -759,6 +776,7 @@ export function App() {
         addLog,
         configRef,
         updateConfig,
+        setTheme: applyTheme,
         addToast,
         getLogs: () => logsRef.current,
         compactLogs,
@@ -800,7 +818,7 @@ export function App() {
     // stable; refs aren't deps. Only addLog/addToast/compactLogs/dispatchUserTurn
     // could realistically change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [addLog, addToast, compactLogs, dispatchUserTurn, runGoalCommand, exit, updateConfig, setContextTokens, resetRunDiagnostics, resetGoalView, restoreMemoryQueryHistoryFromLogs, setCompactFailure, setMemoryFailure, bindQueue],
+    [addLog, addToast, applyTheme, compactLogs, dispatchUserTurn, runGoalCommand, exit, updateConfig, setContextTokens, resetRunDiagnostics, resetGoalView, restoreMemoryQueryHistoryFromLogs, setCompactFailure, setMemoryFailure, bindQueue],
   )
 
   // ── Turn dispatcher (unified handleSubmit + drain) ──
@@ -988,6 +1006,10 @@ export function App() {
     updateConfig(next)
     setDialog(null)
   }, [updateConfig])
+  const commitTheme = useCallback((next: Theme) => {
+    applyTheme(next)
+    closeDialog()
+  }, [applyTheme, closeDialog])
 
   // Render order: ambient stuff → active input slot (Prompt/dialog/bar) →
   // Footer last. Footer below the input matches the conventional terminal
@@ -1016,7 +1038,10 @@ export function App() {
   // overlays (approval / plan / palette) stay rendered through dialog open
   // regardless of this flag — they fire while the agent is RUNNING and the
   // surrounding context must stay visible.
-  const inModal = dialog !== null && process.env.ZAPCODE_MODAL_TAKEOVER === "1"
+  // An approval or question can arrive while the appearance picker is open.
+  // Give it exclusive keyboard focus until the pending interaction resolves.
+  const showThemeDialog = dialog === "theme" && !pendingApproval && !pendingQuestions
+  const inModal = dialog !== null && (dialog !== "theme" || showThemeDialog) && process.env.ZAPCODE_MODAL_TAKEOVER === "1"
 
   const restoreSession = (loaded: DialogSessionRestore) => {
     const { logs: restored, messages, loadedSessionId, metadata } = loaded
@@ -1116,6 +1141,7 @@ export function App() {
   }, [])
 
   return (
+    <ThemeContext.Provider value={theme}>
     <TermWidthContext.Provider value={termWidth}>
     <ConversationSurface>
       <Transcript
@@ -1238,6 +1264,7 @@ export function App() {
       {dialog === "connect"     && <ConnectDialog     config={config} onAgentSelected={addToast} onSave={updateConfig} onCommit={commitConfig} onCancel={closeDialog} />}
       {dialog === "model"       && <ModelDialog       config={config} includeClaude claudeModel={claudeModel} onSave={updateConfig} onCommit={commitConfig} onCancel={closeDialog} />}
       {dialog === "mode"        && <ModeDialog        config={config} onCommit={commitConfig} onCancel={closeDialog} />}
+      {showThemeDialog          && <ThemeDialog       current={theme} onSelect={commitTheme} onCancel={closeDialog} />}
       {dialog === "effort"      && <EffortDialog      config={config} onCommit={commitConfig} onCancel={closeDialog} />}
       {dialog === "status"      && (
         <StatusDialog
@@ -1374,5 +1401,6 @@ export function App() {
       )}
     </ConversationSurface>
     </TermWidthContext.Provider>
+    </ThemeContext.Provider>
   )
 }

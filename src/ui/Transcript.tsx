@@ -13,7 +13,7 @@ import { GeneratedImageResult } from "./generated-image.js"
 import { Fragment, memo, useMemo, useRef } from "react"
 import { Box, Static, Text } from "ink"
 import type { LogEntry } from "./types.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { useTermWidth } from "./term-width.js"
 import { appLogger } from "../singletons.js"
 
@@ -114,6 +114,7 @@ function IndentedRow({
 // Surfacing the agent ONLY in the body column (never the narrow gutter)
 // keeps long IDs from per-character-wrapping the spinner column.
 function AgentHeader({ log }: { log: LogEntry }) {
+  const c = useColors()
   const label = agentLabel(log)
   if (!label) return null
   return (
@@ -196,6 +197,7 @@ function renderUserMessageFoldGap(omitted: string): string {
 }
 
 export const UserMessage = memo(function UserMessage({ log, deliveryState = "accepted" }: { log: LogEntry; deliveryState?: UserMessageDeliveryState }) {
+  const c = useColors()
   const display = userMessageDisplayText(log, deliveryState)
   const isShell = log.text.trimStart().startsWith("!")
   const markerColor = isShell ? c.warning : c.accent
@@ -226,6 +228,7 @@ export const UserMessage = memo(function UserMessage({ log, deliveryState = "acc
 // Ink wraps continuation lines inside IndentedRow's content column, aligned
 // beneath the first character of the message.
 function UserMessageBody({ text }: { text: string }) {
+  const c = useColors()
   return <Text color={c.text.primary}>{text}</Text>
 }
 
@@ -268,6 +271,7 @@ const AgentMessage = memo(function AgentMessage({ log }: { log: LogEntry }) {
 })
 
 const SystemMessage = memo(function SystemMessage({ log }: { log: LogEntry }) {
+  const c = useColors()
   if (!log.text.trim()) return null
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -280,6 +284,7 @@ const SystemMessage = memo(function SystemMessage({ log }: { log: LogEntry }) {
 })
 
 const ErrorMessage = memo(function ErrorMessage({ log }: { log: LogEntry }) {
+  const c = useColors()
   if (!log.text.trim()) return null
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -292,6 +297,7 @@ const ErrorMessage = memo(function ErrorMessage({ log }: { log: LogEntry }) {
 })
 
 const ProgressMessage = memo(function ProgressMessage({ log }: { log: LogEntry }) {
+  const c = useColors()
   return (
     <Box flexDirection="column">
       <AgentHeader log={log} />
@@ -303,6 +309,7 @@ const ProgressMessage = memo(function ProgressMessage({ log }: { log: LogEntry }
 })
 
 const ThinkingMessage = memo(function ThinkingMessage({ log }: { log: LogEntry }) {
+  const c = useColors()
   const mode = readThinkingMode()
   if (mode === "off") return null
   const text = log.text.trim()
@@ -355,6 +362,7 @@ const DividerLine = memo(function DividerLine() {
 })
 
 const ToolCall = memo(function ToolCall({ log }: { log: LogEntry }) {
+  const c = useColors()
   const tool = log.tool
   if (!tool || tool.name === "todo_write") return null
   // While a tool's args are still streaming in (tool_call_pending fired with
@@ -389,6 +397,7 @@ interface DiffMetaShape {
 }
 
 export const ToolResult = memo(function ToolResult({ log }: { log: LogEntry }) {
+  const c = useColors()
   const tool = log.tool
   if (!tool || tool.name === "todo_write") return null
   const ok = tool.success !== false && !log.text.startsWith("ERR")
@@ -505,6 +514,7 @@ export const ToolResult = memo(function ToolResult({ log }: { log: LogEntry }) {
 // at addLog time — the approve/deny outcome is rendered as a SEPARATE
 // follow-up system log, not as a mutation on this entry, so memo is safe.
 const ToolApproval = memo(function ToolApproval({ log }: { log: LogEntry }) {
+  const c = useColors()
   const tool = log.tool
   if (!tool) return null
   const meta = tool.meta as DiffMetaShape | undefined
@@ -544,6 +554,7 @@ const ToolApproval = memo(function ToolApproval({ log }: { log: LogEntry }) {
 // so the boundary reads as a divider, not a wall of text. Files touched
 // + restoration count fit on the same row when present.
 const CompactedMessage = memo(function CompactedMessage({ log }: { log: LogEntry }) {
+  const c = useColors()
   const meta = log.compacted
   if (!meta) return null
   const fileSuffix = meta.files.length > 0
@@ -566,6 +577,7 @@ const CompactedMessage = memo(function CompactedMessage({ log }: { log: LogEntry
 // what triggered the assistant's automatic continuation without staring at
 // markup.
 const TaskNotificationMessage = memo(function TaskNotificationMessage({ log }: { log: LogEntry }) {
+  const c = useColors()
   const text = log.text
   const id = /<task-id>([^<]+)<\/task-id>/.exec(text)?.[1] ?? "?"
   const status = /<status>([^<]+)<\/status>/.exec(text)?.[1] ?? "exited"
@@ -591,6 +603,7 @@ const AgentBatchMessage = memo(function AgentBatchMessage({
   batch: AgentBatch
   agentRunsByToolCallId?: ReadonlyMap<string, AgentRunSnapshot>
 }) {
+  const c = useColors()
   const summaries = batch.groups.map((group) => summarizeAgentGroup(
     group,
     group.parent?.tool?.id
@@ -784,6 +797,7 @@ export const Transcript = memo(function Transcript({
    *  continue to use the legacy transcript inference path. */
   agentRuns?: readonly AgentRunSnapshot[]
 }) {
+  const c = useColors()
   const agentRunsByToolCallId = useMemo(() => new Map(
     agentRuns.flatMap((run) => run.toolCallId ? [[run.toolCallId, run] as const] : []),
   ), [agentRuns])

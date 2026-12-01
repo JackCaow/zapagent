@@ -31,7 +31,8 @@ import {
   cleanCommitLine,
 } from "../../zapsdk/supertask/index.js"
 import { RALPH_DEFAULT_MAX_ITER } from "../../zapsdk/supertask/index.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
+import type { ColorTokens } from "./theme.js"
 import { commandInput, isReturnInput } from "./controlled-input.js"
 
 interface Props {
@@ -174,7 +175,7 @@ function loadRecentCommits(projectDir: string): string[] {
   }
 }
 
-function statusColor(status: string, alive: boolean): string {
+function statusColor(status: string, alive: boolean, c: ColorTokens): string {
   if (status === "done") return c.success
   if (status === "failed" || status === "blocked" || status === "aborted") return c.error
   if (status === "max_iter") return c.warning
@@ -188,6 +189,7 @@ function statusColor(status: string, alive: boolean): string {
 const SHIMMER_MS = 150
 
 export function SupertaskWatchDialog({ cwd, onCancel }: Props) {
+  const c = useColors()
   const [snap, setSnap] = useState<Snapshot>(() => loadSnapshot(cwd))
   /** Monotonically increasing tick driving the progress-bar shimmer.
    *  Modded by passed-count to pick which filled cell glows this frame.
@@ -222,7 +224,7 @@ export function SupertaskWatchDialog({ cwd, onCancel }: Props) {
   // `bar` is no longer needed here — ProgressRow builds its own colored
   // segments. Kept progressBar() in the SDK for static callers and tests.
   const statusText = snap.alive ? snap.status : (snap.status === "running" ? `${snap.status} · runner gone` : snap.status)
-  const sColor = statusColor(snap.status, snap.alive)
+  const sColor = statusColor(snap.status, snap.alive, c)
 
   const etaText = snap.etaSec === null
     ? (snap.prdMissing ? "(planner running)" : "—")
@@ -313,6 +315,7 @@ export function SupertaskWatchDialog({ cwd, onCancel }: Props) {
 }
 
 function Row({ label, value }: { label: string; value: string }) {
+  const c = useColors()
   // 2-space prefix so the stats block reads as "body of the header bar",
   // matching the indent of commit / activity body lines. Without it the
   // stats hug the same column as the section headers (recent commits:,
@@ -348,6 +351,7 @@ function ProgressRow({
   maxIter: number
   shimmer: number | null
 }) {
+  const c = useColors()
   // Mirror progressBar()'s rounding so visual cell count matches what
   // tests / the SDK helper compute.
   const clamped = Math.max(0, Math.min(passed, total))

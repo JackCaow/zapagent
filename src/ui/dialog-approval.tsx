@@ -24,7 +24,7 @@ import { useState } from "react"
 import { Box, Text, useInput } from "ink"
 import { commandInput, isReturnInput } from "./controlled-input.js"
 import { useHideNativeCursor } from "./dialog-frame.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { ToolGrantDialog } from "./dialog-tool-grant.js"
 import { suggestToolGrantDirectory, type ToolGrantRequest } from "../tool-grants.js"
 import { inferPattern, type PermissionRule } from "../permissions.js"
@@ -63,6 +63,7 @@ interface Option {
 }
 
 export function ApprovalBar({ toolName, args, onChoose, rulePreview, allowScope = true, repeats = 0, availableTools = [], cwd, workspaceRoot, requester, onGrant, scopedShell }: Props) {
+  const c = useColors()
   useHideNativeCursor()
   // Three accept tiers ("once" / session-scoped "always" / persistent
   // "forever") + deny. Both persistent consent and ordinary tool grants

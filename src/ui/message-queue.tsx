@@ -5,7 +5,7 @@ import { DialogFrame } from "./dialog-frame.js"
 import { commandInput } from "./controlled-input.js"
 import { useTermWidth } from "./term-width.js"
 import { truncateToWidth } from "./truncate.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { queuedCommandPreview } from "../queue/inputQueue.js"
 import { isQueuePaused, type MessageQueue, type QueueEntry } from "../queue/messageQueue.js"
 
@@ -30,6 +30,7 @@ function entryStatus(entry: QueueEntry): string {
 export function QueuePanel({ entries: allEntries, active, canSteer, foregroundId, pauseReason, showShortcuts }: {
   entries: readonly QueueEntry[]; active?: boolean; canSteer?: boolean; foregroundId?: string; pauseReason?: string; showShortcuts?: boolean
 }) {
+  const c = useColors()
   const width = Math.max(10, useTermWidth() - 2)
   const entries = allEntries.filter(entry => entry.id !== foregroundId && entry.state !== "accepted")
   const paused = isQueuePaused(entries, pauseReason)
@@ -53,6 +54,7 @@ interface QueueDialogProps {
 }
 
 export function QueueDialog(props: QueueDialogProps) {
+  const c = useColors()
   const width = Math.max(10, useTermWidth() - 2)
   const [height, setHeight] = useState(process.stdout.rows ?? 24)
   useEffect(() => {

@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { memo } from "react"
 import { Box, Text } from "ink"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { displayWidth, truncateToWidth } from "./truncate.js"
 import type { OutputThroughputSample } from "../agent/outputThroughput.js"
 import type { PermissionMode } from "../config.js"
@@ -76,6 +76,7 @@ export const Footer = memo(function Footer({
   termWidth,
   mcp,
 }: FooterProps) {
+  const c = useColors()
   const dotColor = isRunning ? c.warning : hasApiKey ? c.success : c.warning
   // The denominator is the advertised model window. Operational urgency is
   // computed centrally against compactAt, so Footer, TokenWarning and /status
