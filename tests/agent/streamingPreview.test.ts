@@ -7,6 +7,7 @@ import {
   STREAM_PREVIEW_MAX_CHARS,
   STREAM_PREVIEW_MAX_LINES,
 } from "../../src/agent/streamingPreview.js"
+import { __test as markdown } from "../../src/ui/markdown.js"
 import type { LogEntry, LogType, ToolCallInfo, UserImageRef } from "../../src/ui/types.js"
 
 function wait(ms: number): Promise<void> {
@@ -62,17 +63,17 @@ describe("streaming preview frame budget", () => {
     expect(harness.logs.map(log => log.text).join(" ")).not.toContain("abandoned")
     expect(harness.logs.map(log => log.text).join(" ")).toContain("fresh")
   })
-  test("coalesces rapid provider deltas into one live-text update", async () => {
+  test("shows the first delta immediately and coalesces later deltas", async () => {
     const harness = createHarness()
 
     for (let i = 0; i < 100; i++) harness.preview.onTextDelta("text-1", "x")
 
-    expect(harness.streamingText).toEqual([])
+    expect(harness.streamingText).toEqual(["x"])
     expect(harness.streamingFlags).toEqual([true])
 
     await wait(STREAM_PREVIEW_FRAME_MS * 2)
 
-    expect(harness.streamingText).toEqual(["x".repeat(100)])
+    expect(harness.streamingText).toEqual(["x", "x".repeat(100)])
     expect(harness.streamingFlags).toEqual([true])
   })
 
@@ -105,7 +106,64 @@ describe("streaming preview frame budget", () => {
 
     expect(harness.thinkingText).toEqual([""])
     expect(harness.thinkingFlags).toEqual([true, false])
-    expect(harness.streamingText).toEqual(["answer"])
+    expect(harness.streamingText.at(-1)).toBe("answer")
+  })
+
+  test("batches completed Markdown and waits for split fences and math closers", async () => {
+    const { preview, logs, streamingText } = createHarness()
+    const prose = "Heading\n\nAnother paragraph\n\n"
+    const codeStart = "  ```python\nprint(1)\n\nprint(2)\n``"
+    const codeEnd = "`\n\n"
+    const mathStart = "\\[\na + b\n\n= c\n\\"
+    const mathEnd = "]\n\n"
+    const table = "| Name | Value |\n| --- | --- |\n| x | 1 |\n| y | 2 |\n"
+
+    preview.onTextDelta("text", prose + codeStart)
+    await wait(STREAM_PREVIEW_FRAME_MS * 2)
+    expect(logs.map(log => log.text)).toEqual([prose])
+    expect(streamingText.at(-1)).toBe(codeStart)
+
+    preview.onTextDelta("text", codeEnd + mathStart)
+    await wait(STREAM_PREVIEW_FRAME_MS * 2)
+    expect(logs.map(log => log.text)).toEqual([prose, codeStart + codeEnd])
+    expect(streamingText.at(-1)).toBe(mathStart)
+
+    preview.onTextDelta("text", mathEnd + table)
+    await wait(STREAM_PREVIEW_FRAME_MS * 2)
+    expect(logs.map(log => log.text)).toEqual([prose, codeStart + codeEnd, mathStart + mathEnd])
+    expect(streamingText.at(-1)).toBe(table)
+
+    const suffix = "\nDone"
+    const final = prose + codeStart + codeEnd + mathStart + mathEnd + table + suffix
+    preview.onTextDelta("text", suffix)
+    preview.onTextFinal("text", final)
+    expect(logs.map(log => log.text)).toEqual([prose, codeStart + codeEnd, mathStart + mathEnd, table + suffix])
+    expect(logs.flatMap(log => markdown.parseBlocks(log.text))).toEqual(markdown.parseBlocks(final))
+    expect(logs.map(log => log.firstOfStream)).toEqual([true, false, false, false])
+    expect(streamingText.at(-1)).toBe("")
+  })
+
+  test("removes a buffered batch from the live tail as soon as Static resumes", async () => {
+    const harness = createHarness(true)
+    harness.preview.onTextDelta("text", "First\n\nSecond\n\n")
+    await wait(FROZEN_STREAM_PREVIEW_FRAME_MS * 2)
+    harness.preview.onTextDelta("text", "Third")
+    await wait(FROZEN_STREAM_PREVIEW_FRAME_MS * 2)
+    expect(harness.logs.map(log => log.text)).toEqual(["First\n\nSecond\n\n"])
+    expect(harness.streamingText.at(-1)).toBe("First\n\nSecond\n\nThird")
+
+    harness.setFrozen(false)
+    harness.preview.onStaticFlushed()
+    expect(harness.streamingText.at(-1)).toBe("Third")
+    harness.preview.drainOnAbort()
+    expect(harness.logs.map(log => log.text)).toEqual(["First\n\nSecond\n\n", "Third"])
+  })
+
+  test("commits the final replacement before pending deltas can reach Static", () => {
+    const { preview, logs } = createHarness()
+    preview.onTextDelta("text", "Draft\n\n")
+    preview.onTextFinal("text", "Final\n\nThe end")
+    expect(logs.map(log => log.text)).toEqual(["Final\n\nThe end"])
   })
 })
 

@@ -233,10 +233,8 @@ function UserMessageBody({ text }: { text: string }) {
 }
 
 const AgentMessage = memo(function AgentMessage({ log }: { log: LogEntry }) {
-  // Live-streamed chunks: each is one paragraph (`...\n\n`) of an in-flight
-  // reply, committed to <Static> as it completes. Render with the same
-  // <Markdown> as a regular agent message so the post-commit visual matches
-  // what the user just saw in the dynamic-frame's `streamingTail` preview.
+  // Live-streamed chunks contain completed Markdown from one stream frame.
+  // Render them with the same <Markdown> as a regular agent message.
   // `firstOfStream` adds `marginTop=1` once at the leading edge; later
   // chunks render tight (the prior chunk's trailing blank from `\n\n`
   // separates paragraphs). On session restore toLogEntries merges adjacent
@@ -758,11 +756,9 @@ function transcriptItemKey(item: BatchedRenderItem): string | number {
 // suffix stays dynamic; parallel subagents are summarized as one bounded
 // batch instead of rendering every child event as another row.
 //
-// Streaming agent text is committed to Static one source-line at a time
-// during the stream (each line a separate `agent` log entry with
-// `liveStreamed: true` — see useAgentRunner's flushTextChunks). That keeps
-// the dynamic frame's height bounded regardless of reply length, so Ink
-// can never cursor-up past the viewport top to yank scroll. AgentMessage
+// Streaming agent text is committed to Static in Markdown-aligned batches.
+// Only the bounded preview of the uncommitted suffix stays in the dynamic
+// frame, so its size does not grow with the reply. AgentMessage
 // renders chunks tightly stacked; toLogEntries on session restore merges
 // adjacent agent entries back into a single LogEntry so the restored view
 // looks identical to a non-streamed reply.
@@ -787,10 +783,10 @@ export const Transcript = memo(function Transcript({
 }: {
   logs: LogEntry[]
   header?: React.ReactNode
-  /** The in-flight assistant suffix after the most recent committed
-   *  paragraph. Rendered as plain `<Text>` for cheap token-level animation
+  /** The in-flight assistant suffix after the most recent commit.
+   *  Rendered as plain `<Text>` for cheap token-level animation
    *  and capped by streamingPreview to 12 logical lines / 1600 chars. The
-   *  complete paragraph is retained off-screen and receives normal Markdown
+   *  complete text is retained off-screen and receives normal Markdown
    *  rendering once committed to <Static>. */
   streamingTail?: string
   /** Authoritative live AgentRun snapshots. Old/restored logs without these
@@ -850,16 +846,15 @@ export const Transcript = memo(function Transcript({
         <Fragment key={transcriptItemKey(item)}>{renderTranscriptItem(item, agentRunsByToolCallId)}</Fragment>
       ))}
       {streamingTail && streamingTail.length > 0 && (() => {
-        // In-flight paragraph: chars after the last `\n\n` of the running
-        // assistant reply. Keep the in-flight tail as plain Text: reparsing
+        // Keep the in-flight tail as plain Text. Reparsing
         // Markdown on every provider frame competes directly with keyboard
-        // and palette updates on Ink's single JS thread. Once a paragraph is
+        // and palette updates on Ink's single JS thread. When a batch is
         // complete it commits to <Static> and receives the normal full
         // Markdown rendering there, so final transcript fidelity is unchanged.
         //
-        // Margin matches the chunk's: leading paragraph (no prior chunk in
+        // Margin matches the batch's: leading preview (no prior chunk in
         // this reply) gets `marginTop=1` to separate from previous content.
-        // Continuation paragraph (some chunk already committed) renders
+        // A continuation (some Markdown already committed) renders
         // tight; the trailing-blank from the previous chunk's `\n\n`
         // already provides separation between paragraphs.
         const lastLog = logs[logs.length - 1]

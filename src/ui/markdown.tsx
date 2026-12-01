@@ -23,6 +23,7 @@ import type { ColorTokens } from "./theme.js"
 import { useTermWidth } from "./term-width.js"
 import { displayWidth } from "./truncate.js"
 import { formatLatexForTerminal } from "./latex.js"
+import { isMarkdownFenceClose, markdownFenceOpening, markdownMathClose } from "./markdown-delimiters.js"
 import { isInlineFileReference, terminalLinkTarget, terminalLinkText } from "./terminal-link.js"
 
 // ── Inline parser (bold / italic / inline code / links / math) ──────────
@@ -314,12 +315,11 @@ function parseBlocks(src: string): Block[] {
     const trimmed = line.trim()
 
     // ── fence: ```lang ────
-    const fenceMatch = trimmed.match(/^```(\S*)\s*$/)
-    if (fenceMatch) {
-      const lang = fenceMatch[1] ?? ""
+    const lang = markdownFenceOpening(trimmed)
+    if (lang !== undefined) {
       const buf: string[] = []
       i++
-      while (i < lines.length && !(lines[i] ?? "").trim().match(/^```\s*$/)) {
+      while (i < lines.length && !isMarkdownFenceClose((lines[i] ?? "").trim())) {
         buf.push(lines[i] ?? "")
         i++
       }
@@ -332,17 +332,13 @@ function parseBlocks(src: string): Block[] {
     // Preserve prose after a same-line closing delimiter as a paragraph.
     // An opener at EOF remains a streaming partial and is reparsed when the
     // closing delimiter arrives in a later render.
-    const displayDelimiter = trimmed.startsWith("$$")
-      ? { open: "$$", close: "$$" }
-      : trimmed.startsWith("\\[")
-        ? { open: "\\[", close: "\\]" }
-        : null
-    if (displayDelimiter) {
-      const firstBody = trimmed.slice(displayDelimiter.open.length)
-      const sameLineClose = firstBody.indexOf(displayDelimiter.close)
+    const mathClose = markdownMathClose(trimmed)
+    if (mathClose) {
+      const firstBody = trimmed.slice(mathClose.length)
+      const sameLineClose = firstBody.indexOf(mathClose)
       if (sameLineClose >= 0) {
         out.push({ kind: "math", latex: firstBody.slice(0, sameLineClose) })
-        const tail = firstBody.slice(sameLineClose + displayDelimiter.close.length).trim()
+        const tail = firstBody.slice(sameLineClose + mathClose.length).trim()
         if (tail) out.push({ kind: "p", text: tail })
         i++
         continue
@@ -354,10 +350,10 @@ function parseBlocks(src: string): Block[] {
       i++
       while (i < lines.length) {
         const mathLine = lines[i] ?? ""
-        const close = mathLine.indexOf(displayDelimiter.close)
+        const close = mathLine.indexOf(mathClose)
         if (close >= 0) {
           if (close > 0) buf.push(mathLine.slice(0, close))
-          const tail = mathLine.slice(close + displayDelimiter.close.length).trim()
+          const tail = mathLine.slice(close + mathClose.length).trim()
           if (tail) trailingText = tail
           i++
           break
@@ -474,9 +470,9 @@ function parseBlocks(src: string): Block[] {
     while (
       i < lines.length &&
       (lines[i] ?? "").trim() !== "" &&
-      !/^(#{1,6}\s|>\s?|```|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i] ?? "") &&
-      !(lines[i] ?? "").trimStart().startsWith("$$") &&
-      !(lines[i] ?? "").trimStart().startsWith("\\[") &&
+      !/^(#{1,6}\s|>\s?|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i] ?? "") &&
+      markdownFenceOpening((lines[i] ?? "").trim()) === undefined &&
+      !markdownMathClose((lines[i] ?? "").trimStart()) &&
       !/^(\*{3,}|-{3,}|_{3,})\s*$/.test((lines[i] ?? "").trim())
     ) {
       buf.push(lines[i] ?? "")
