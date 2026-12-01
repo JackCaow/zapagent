@@ -37,6 +37,26 @@ describe("terminal Markdown links", () => {
     expect(stripAnsi(output)).toBe("source.ts:42 · Docs · https://example.com/more.")
   })
 
+  it("keeps balanced and escaped destination parentheses and decodes explicit local paths", () => {
+    const nested = "https://example.com/reference_(with_(detail))/end"
+    const output = render(
+      `[Reference](${nested}) · [Other](https://example.com/a\\(b\\)) · (${nested}).`
+      + " · [File](src/My%20Project/source.ts:42) · `./src/literal%20name.ts:16`",
+    )
+    expect(output).toContain(linked("Reference", nested))
+    expect(output).toContain(linked("Other", "https://example.com/a(b)"))
+    expect(output).toContain(linked(nested, nested))
+    expect(output).toContain(linked("File", fileTarget("src/My Project/source.ts", "#42")))
+    expect(output).toContain(linked("./src/literal%20name.ts:16", fileTarget("src/literal%20name.ts", "#16")))
+    expect(stripAnsi(output)).toBe(`Reference · Other · (${nested}). · File · ./src/literal%20name.ts:16`)
+  })
+
+  it("leaves network file destinations as text, including encoded UNC paths", () => {
+    const output = render("[UNC](\\\\server\\share\\file.ts) · [Encoded](%5C%5Cserver%5Cshare%5Cfile.ts) · [URI](file://server/share/file.ts)")
+    expect(output).not.toContain("\x1b]8;")
+    expect(stripAnsi(output)).toBe("UNC · Encoded · URI")
+  })
+
   it("retains the same target across a wrapped paragraph and table cell", () => {
     const reference = "src/some-very-long-script-name.ts:12"
     const target = fileTarget("src/some-very-long-script-name.ts", "#12")

@@ -1,8 +1,11 @@
 import type { LogType, ToolCallInfo, UserImageRef, LogEntry } from "../ui/types.js"
 import {
   isMarkdownFenceClose,
+  isMarkdownStandaloneLine,
+  looksLikeTableRow,
   markdownFenceOpening,
   markdownMathClose,
+  parseAlignRow,
   type MathBlockClose,
 } from "../ui/markdown-delimiters.js"
 
@@ -78,12 +81,47 @@ interface TextPreviewBuf {
   lineStart: number
   searchFrom: number
   blockClose: "```" | MathBlockClose | undefined
+  flow: "paragraph" | "table-header" | "table" | undefined
 }
 
 type PreviewBuf = TextPreviewBuf | { kind: "thinking"; text: string }
 
 function createTextBuffer(text: string): TextPreviewBuf {
-  return { kind: "text", text, committedOffset: 0, bufferSentOffset: 0, lineStart: 0, searchFrom: 0, blockClose: undefined }
+  return {
+    kind: "text", text, committedOffset: 0, bufferSentOffset: 0,
+    lineStart: 0, searchFrom: 0, blockClose: undefined, flow: undefined,
+  }
+}
+
+function isMarkdownCommitBoundary(buf: TextPreviewBuf, line: string): boolean {
+  const trimmed = line.trim()
+  if (buf.blockClose) {
+    const closed = buf.blockClose === "```" ? isMarkdownFenceClose(trimmed) : line.includes(buf.blockClose)
+    if (closed) buf.blockClose = undefined
+    return false
+  }
+  if (buf.flow === "table" && looksLikeTableRow(line)) return false
+  if (buf.flow === "table-header" && parseAlignRow(line)) {
+    buf.flow = "table"
+    return false
+  }
+
+  const continuingParagraph = buf.flow === "paragraph" || buf.flow === "table-header"
+  buf.flow = undefined
+  if (!trimmed) return true
+  if (markdownFenceOpening(trimmed) !== undefined) {
+    buf.blockClose = "```"
+    return false
+  }
+  const mathClose = markdownMathClose(trimmed)
+  if (mathClose) {
+    if (!trimmed.includes(mathClose, mathClose.length)) buf.blockClose = mathClose
+    return false
+  }
+  if (!isMarkdownStandaloneLine(line, trimmed)) {
+    buf.flow = !continuingParagraph && looksLikeTableRow(line) ? "table-header" : "paragraph"
+  }
+  return false
 }
 
 /** Only blank lines outside fenced code and display math can end a live batch. */
@@ -91,21 +129,9 @@ function findMarkdownCommitEnd(buf: TextPreviewBuf): number {
   let end = buf.bufferSentOffset
   let newline = buf.text.indexOf("\n", buf.searchFrom)
   while (newline !== -1) {
-    const line = buf.text.slice(buf.lineStart, newline).trim()
+    const line = buf.text.slice(buf.lineStart, newline)
     buf.lineStart = newline + 1
-    if (buf.blockClose) {
-      const closed = buf.blockClose === "```"
-        ? isMarkdownFenceClose(line)
-        : line.includes(buf.blockClose)
-      if (closed) buf.blockClose = undefined
-    } else if (!line) {
-      end = buf.lineStart
-    } else if (markdownFenceOpening(line) !== undefined) {
-      buf.blockClose = "```"
-    } else {
-      const mathClose = markdownMathClose(line)
-      if (mathClose && !line.includes(mathClose, mathClose.length)) buf.blockClose = mathClose
-    }
+    if (isMarkdownCommitBoundary(buf, line)) end = buf.lineStart
     newline = buf.text.indexOf("\n", buf.lineStart)
   }
   buf.searchFrom = buf.text.length
@@ -198,7 +224,7 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     deps.setIsThinking(next)
   }
 
-  function flushUiFrame(): void {
+  function flushUiFrame(finalTextId?: string): void {
     if (frameTimer !== null) {
       clearTimeout(frameTimer)
       frameTimer = null
@@ -206,18 +232,18 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
 
     for (const id of dirtyTextIds) {
       const buf = previewById.get(id)
-      if (buf?.kind === "text") flushMarkdown(buf, false)
+      if (buf?.kind === "text") flushMarkdown(buf, id === finalTextId)
     }
     dirtyTextIds.clear()
 
-    if (lastTextId !== null) {
+    if (lastTextId !== null && lastTextId !== finalTextId) {
       const buf = previewById.get(lastTextId)
       if (buf?.kind === "text") {
         visibleTextId = lastTextId
         deps.setStreamingText(visibleText(buf))
       }
-      lastTextId = null
     }
+    lastTextId = null
 
     if (dirtyThinkingId !== null) {
       const buf = previewById.get(dirtyThinkingId)
@@ -237,14 +263,9 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     frameTimer = setTimeout(flushUiFrame, delay)
   }
 
-  function cancelTextFrame(id?: string): void {
-    if (id === undefined) {
-      dirtyTextIds.clear()
-      lastTextId = null
-    } else {
-      dirtyTextIds.delete(id)
-      if (lastTextId === id) lastTextId = null
-    }
+  function cancelTextFrame(): void {
+    dirtyTextIds.clear()
+    lastTextId = null
     clearFrameTimerIfIdle()
   }
 
@@ -313,15 +334,15 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     },
 
     onTextFinal(id, finalText) {
-      // Flush other pieces in event order. Commit this piece once using the
-      // final value so pending deltas cannot reach Static first.
-      cancelTextFrame(id)
-      flushUiFrame()
       const previous = previewById.get(id)
       const buf = previous?.kind === "text" ? previous : createTextBuffer(finalText)
       // Some providers revise text while finalizing a piece.
       if (buf.text !== finalText) buf.text = finalText
-      flushMarkdown(buf, true)
+      previewById.set(id, buf)
+      // Preserve insertion order while applying the final text before any
+      // pending deltas for this piece can reach Static.
+      dirtyTextIds.add(id)
+      flushUiFrame(id)
       previewById.delete(id)
       visibleTextId = null
       if (deps.getIsFrozen()) {

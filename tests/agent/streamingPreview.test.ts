@@ -159,11 +159,38 @@ describe("streaming preview frame budget", () => {
     expect(harness.logs.map(log => log.text)).toEqual(["First\n\nSecond\n\n", "Third"])
   })
 
+  test("recognizes math delimiters as table cells until the table ends", async () => {
+    const { preview, logs } = createHarness()
+    const table = "Amount | Type\n--- | ---\n$$ | money\n\\[ | formula\n\n"
+    const openFormula = "$$\nx\n\n"
+    const remainder = "+y\n$$\n\n"
+
+    preview.onTextDelta("text", table + openFormula)
+    await wait(STREAM_PREVIEW_FRAME_MS * 2)
+    expect(logs.map(log => log.text)).toEqual([table])
+
+    preview.onTextDelta("text", remainder)
+    await wait(STREAM_PREVIEW_FRAME_MS * 2)
+    const final = table + openFormula + remainder
+    expect(logs.flatMap(log => markdown.parseBlocks(log.text))).toEqual(markdown.parseBlocks(final))
+    preview.onTextFinal("text", final)
+    expect(logs.map(log => log.text)).toEqual([table, openFormula + remainder])
+  })
+
   test("commits the final replacement before pending deltas can reach Static", () => {
     const { preview, logs } = createHarness()
     preview.onTextDelta("text", "Draft\n\n")
     preview.onTextFinal("text", "Final\n\nThe end")
     expect(logs.map(log => log.text)).toEqual(["Final\n\nThe end"])
+  })
+
+  test("final replacement retains its position among pending pieces", () => {
+    const { preview, logs } = createHarness()
+    preview.onTextDelta("earlier", "Draft\n\n")
+    preview.onTextDelta("later", "Later\n\n")
+    preview.onTextFinal("earlier", "Earlier\n\n")
+    preview.onTextFinal("later", "Later\n\n")
+    expect(logs.map(log => log.text)).toEqual(["Earlier\n\n", "Later\n\n"])
   })
 })
 
