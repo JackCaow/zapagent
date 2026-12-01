@@ -80,6 +80,7 @@ const hookFixture = String.raw`
 const componentFixture = String.raw`
   import { mock } from "bun:test";
   import * as React from "react";
+  import { DEFAULT_THEME } from "./src/ui/theme.ts";
   const values = []; let position = 0, input;
   mock.module("react", () => ({ ...React,
     useState: initial => {
@@ -88,6 +89,7 @@ const componentFixture = String.raw`
       return [values[index], value => { values[index] = typeof value === "function" ? value(values[index]) : value; }];
     },
     useRef: value => ({ current: value }), useEffect() {},
+    useContext: () => DEFAULT_THEME,
   }));
   mock.module("ink", () => ({ Box: "Box", Text: "Text", useInput: (callback, options) => { if (options?.isActive !== false) input = callback; } }));
   mock.module("./src/ui/dialog-frame.js", () => ({ useHideNativeCursor() {} }));
