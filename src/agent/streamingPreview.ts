@@ -1,4 +1,13 @@
 import type { LogType, ToolCallInfo, UserImageRef, LogEntry } from "../ui/types.js"
+import {
+  isMarkdownFenceClose,
+  isMarkdownStandaloneLine,
+  looksLikeTableRow,
+  markdownFenceOpening,
+  markdownMathClose,
+  parseAlignRow,
+  type MathBlockClose,
+} from "../ui/markdown-delimiters.js"
 
 type AddLog = (
   type: LogType,
@@ -58,22 +67,81 @@ export interface StreamingPreviewDeps {
   getIsFrozen: () => boolean
 }
 
-interface PreviewBuf {
-  kind: "text" | "thinking"
+interface TextPreviewBuf {
+  kind: "text"
   text: string
-  /** Char index up to which paragraphs have been committed to <Static>. */
+  /** Char index up to which Markdown has been committed to <Static>. */
   committedOffset: number
-  /** Char index up to which paragraphs have been *sent* (committed or buffered).
+  /** Char index up to which Markdown has been *sent* (committed or buffered).
    *  When frozen, committedOffset stays behind so the frozen content remains
    *  visible in the streaming tail. bufferSentOffset advances to prevent
    *  duplicate addLog calls on subsequent deltas. */
   bufferSentOffset: number
+  /** Start of the unfinished line and the part that has not been searched for LF. */
+  lineStart: number
+  searchFrom: number
+  blockClose: "```" | MathBlockClose | undefined
+  flow: "paragraph" | "table-header" | "table" | undefined
+}
+
+type PreviewBuf = TextPreviewBuf | { kind: "thinking"; text: string }
+
+function createTextBuffer(text: string): TextPreviewBuf {
+  return {
+    kind: "text", text, committedOffset: 0, bufferSentOffset: 0,
+    lineStart: 0, searchFrom: 0, blockClose: undefined, flow: undefined,
+  }
+}
+
+function isMarkdownCommitBoundary(buf: TextPreviewBuf, line: string): boolean {
+  const trimmed = line.trim()
+  if (buf.blockClose) {
+    const closed = buf.blockClose === "```" ? isMarkdownFenceClose(trimmed) : line.includes(buf.blockClose)
+    if (closed) buf.blockClose = undefined
+    return false
+  }
+  if (buf.flow === "table" && looksLikeTableRow(line)) return false
+  if (buf.flow === "table-header" && parseAlignRow(line)) {
+    buf.flow = "table"
+    return false
+  }
+
+  const continuingParagraph = buf.flow === "paragraph" || buf.flow === "table-header"
+  buf.flow = undefined
+  if (!trimmed) return true
+  if (markdownFenceOpening(trimmed) !== undefined) {
+    buf.blockClose = "```"
+    return false
+  }
+  const mathClose = markdownMathClose(trimmed)
+  if (mathClose) {
+    if (!trimmed.includes(mathClose, mathClose.length)) buf.blockClose = mathClose
+    return false
+  }
+  if (!isMarkdownStandaloneLine(line, trimmed)) {
+    buf.flow = !continuingParagraph && looksLikeTableRow(line) ? "table-header" : "paragraph"
+  }
+  return false
+}
+
+/** Only blank lines outside fenced code and display math can end a live batch. */
+function findMarkdownCommitEnd(buf: TextPreviewBuf): number {
+  let end = buf.bufferSentOffset
+  let newline = buf.text.indexOf("\n", buf.searchFrom)
+  while (newline !== -1) {
+    const line = buf.text.slice(buf.lineStart, newline)
+    buf.lineStart = newline + 1
+    if (isMarkdownCommitBoundary(buf, line)) end = buf.lineStart
+    newline = buf.text.indexOf("\n", buf.lineStart)
+  }
+  buf.searchFrom = buf.text.length
+  return end
 }
 
 export interface StreamingPreview {
   /** Handle a `content_delta` event for a text content piece. Appends to the
-   *  buffer, commits any completed paragraphs (boundary = `\n\n`) as
-   *  liveStreamed `agent` log entries, and updates the in-flight tail in the
+   *  buffer, commits the completed Markdown in one liveStreamed log entry
+   *  per content piece per frame, and updates the in-flight tail in the
    *  dynamic frame. Also resets thinking state — providers that interleave
    *  thinking + text would otherwise leave the spinner stuck. */
   onTextDelta(id: string, text: string): void
@@ -82,10 +150,8 @@ export interface StreamingPreview {
    *  the thinkingStartedAt timestamp on the first delta of the piece. */
   onThinkingDelta(id: string, text: string): void
 
-  /** Handle `content_final.text`. Flushes the trailing in-flight paragraph
-   *  (the last one may not end with `\n\n`) and clears the dynamic-frame
-   *  text state. `finalText` is authoritative — if it diverged from the
-   *  accumulated delta sum (rare provider quirk), we trust the final. */
+  /** Handle `content_final.text`. Flushes the suffix of the authoritative
+   *  final text after the already published prefix and clears its preview. */
   onTextFinal(id: string, finalText: string): void
 
   /** Handle `content_final.thinking`. Returns the elapsed thinking ms so the
@@ -117,6 +183,7 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
   let frameTimer: ReturnType<typeof setTimeout> | null = null
   const dirtyTextIds = new Set<string>()
   let lastTextId: string | null = null
+  let visibleTextId: string | null = null
   let dirtyThinkingId: string | null = null
   let streamingActive = false
   let thinkingActive = false
@@ -132,7 +199,7 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     frameTimer = null
   }
 
-  function visibleText(buf: PreviewBuf): string {
+  function visibleText(buf: TextPreviewBuf): string {
     // Avoid first allocating the entire frozen suffix just to discard its
     // beginning. The probe is capped to MAX + one short line-search window.
     const probeStart = Math.max(
@@ -157,7 +224,7 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     deps.setIsThinking(next)
   }
 
-  function flushUiFrame(): void {
+  function flushUiFrame(finalTextId?: string): void {
     if (frameTimer !== null) {
       clearTimeout(frameTimer)
       frameTimer = null
@@ -165,15 +232,18 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
 
     for (const id of dirtyTextIds) {
       const buf = previewById.get(id)
-      if (buf?.kind === "text") flushTextParagraphs(buf, /* includeTail */ false)
+      if (buf?.kind === "text") flushMarkdown(buf, id === finalTextId)
     }
     dirtyTextIds.clear()
 
-    if (lastTextId !== null) {
+    if (lastTextId !== null && lastTextId !== finalTextId) {
       const buf = previewById.get(lastTextId)
-      if (buf?.kind === "text") deps.setStreamingText(visibleText(buf))
-      lastTextId = null
+      if (buf?.kind === "text") {
+        visibleTextId = lastTextId
+        deps.setStreamingText(visibleText(buf))
+      }
     }
+    lastTextId = null
 
     if (dirtyThinkingId !== null) {
       const buf = previewById.get(dirtyThinkingId)
@@ -193,14 +263,9 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     frameTimer = setTimeout(flushUiFrame, delay)
   }
 
-  function cancelTextFrame(id?: string): void {
-    if (id === undefined) {
-      dirtyTextIds.clear()
-      lastTextId = null
-    } else {
-      dirtyTextIds.delete(id)
-      if (lastTextId === id) lastTextId = null
-    }
+  function cancelTextFrame(): void {
+    dirtyTextIds.clear()
+    lastTextId = null
     clearFrameTimerIfIdle()
   }
 
@@ -209,74 +274,24 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     clearFrameTimerIfIdle()
   }
 
-  function flushTextParagraphs(buf: PreviewBuf, includeTail: boolean): void {
+  function flushMarkdown(buf: TextPreviewBuf, includeTail: boolean): void {
     // When the freeze just lifted, sync committedOffset to match what was
     // already sent to the buffer (now flushed to Static). Without this, the
-    // next setStreamingText call would show flushed paragraphs in BOTH the
+    // next setStreamingText call would show flushed content in BOTH the
     // tail and Static simultaneously.
     if (!deps.getIsFrozen() && buf.bufferSentOffset > buf.committedOffset) {
       buf.committedOffset = buf.bufferSentOffset
     }
 
-    let scanFrom = buf.committedOffset
-    // Bounded for issue #20 freeze investigation. Each iteration must advance
-    // scanFrom by ≥ 2; a single buf.text is capped at provider chunk sizes
-    // (well under 100k chars even for very long replies), so 200k iterations
-    // is comfortably above the natural ceiling. Throwing here gives us a
-    // stack trace before the freeze swallows Ctrl+C.
-    let iter = 0
-    while (true) {
-      if (++iter > 200000) {
-        throw new Error(
-          `flushTextParagraphs runaway: scanFrom=${scanFrom} text.length=${buf.text.length} committedOffset=${buf.committedOffset} bufferSentOffset=${buf.bufferSentOffset}`,
-        )
-      }
-      const boundary = buf.text.indexOf("\n\n", scanFrom)
-      if (boundary < 0) break
-      const end = boundary + 2
-
-      // Skip paragraphs already sent to the freeze buffer (avoid duplicates).
-      if (end <= buf.bufferSentOffset) {
-        scanFrom = end
-        continue
-      }
-
-      // Paragraph slice starts from whichever offset is furthest ahead.
-      const start = Math.max(buf.committedOffset, buf.bufferSentOffset)
-      const paragraphText = buf.text.slice(start, end)
-      const firstOfStream = buf.committedOffset === 0 && buf.bufferSentOffset === 0
-      deps.addLog("agent", paragraphText, undefined, undefined, undefined, {
-        liveStreamed: true,
-        firstOfStream,
-      })
-      if (deps.getIsFrozen()) {
-        // Buffered — keep committedOffset where it is so the paragraph
-        // remains visible in the streaming tail until the freeze releases.
-        buf.bufferSentOffset = end
-      } else {
-        buf.committedOffset = end
-        buf.bufferSentOffset = end
-      }
-      scanFrom = end
-    }
-
-    if (includeTail) {
-      const start = Math.max(buf.committedOffset, buf.bufferSentOffset)
-      const tailText = buf.text.slice(start)
-      if (tailText.length > 0) {
-        const firstOfStream = buf.committedOffset === 0 && buf.bufferSentOffset === 0
-        deps.addLog("agent", tailText, undefined, undefined, undefined, {
-          liveStreamed: true,
-          firstOfStream,
-        })
-        if (deps.getIsFrozen()) {
-          buf.bufferSentOffset = buf.text.length
-        } else {
-          buf.committedOffset = buf.text.length
-          buf.bufferSentOffset = buf.text.length
-        }
-      }
-    }
+    const start = buf.bufferSentOffset
+    const end = includeTail ? buf.text.length : findMarkdownCommitEnd(buf)
+    if (end <= start) return
+    deps.addLog("agent", buf.text.slice(start, end), undefined, undefined, undefined, {
+      liveStreamed: true,
+      firstOfStream: start === 0,
+    })
+    buf.bufferSentOffset = end
+    if (!deps.getIsFrozen()) buf.committedOffset = end
   }
 
   return {
@@ -284,7 +299,8 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
       // New streaming started — cancel any pending clear from a prior run that
       // ended while frozen (its content is already in the Static buffer).
       pendingClearStreamingState = false
-      const buf = previewById.get(id) ?? { kind: "text" as const, text: "", committedOffset: 0, bufferSentOffset: 0 }
+      const previous = previewById.get(id)
+      const buf = previous?.kind === "text" ? previous : createTextBuffer("")
       buf.text += text
       previewById.set(id, buf)
       if (thinkingActive) {
@@ -292,16 +308,23 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
         deps.setThinkingText("")
       }
       setThinkingActive(false)
+      // Paint the first visible text with the streaming indicator. Subsequent
+      // deltas and Markdown commits still share the frame timer.
+      if (!streamingActive && text && !deps.getIsFrozen()) {
+        visibleTextId = id
+        deps.setStreamingText(visibleText(buf))
+      }
       setStreamingActive(true)
-      // Paragraph commits and live-tail updates share one 20fps frame. This
-      // also lets React batch multiple addLog calls from a burst of chunks.
+      // Markdown commits and live-tail updates share one 20fps frame so a
+      // burst of provider chunks uses a single React update.
       dirtyTextIds.add(id)
       lastTextId = id
       scheduleUiFrame()
     },
 
     onThinkingDelta(id, text) {
-      const buf = previewById.get(id) ?? { kind: "thinking" as const, text: "", committedOffset: 0, bufferSentOffset: 0 }
+      const previous = previewById.get(id)
+      const buf = previous?.kind === "thinking" ? previous : { kind: "thinking" as const, text: "" }
       buf.text += text
       previewById.set(id, buf)
       setThinkingActive(true)
@@ -311,15 +334,17 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     },
 
     onTextFinal(id, finalText) {
-      // Preserve event ordering: drain any coalesced paragraph commits before
-      // applying the authoritative final value.
-      flushUiFrame()
-      const buf = previewById.get(id) ?? { kind: "text" as const, text: finalText, committedOffset: 0, bufferSentOffset: 0 }
-      // Final is authoritative — providers occasionally diverge from
-      // accumulated deltas. Trust the final to avoid drop/duplicate.
+      const previous = previewById.get(id)
+      const buf = previous?.kind === "text" ? previous : createTextBuffer(finalText)
+      // Some providers revise text while finalizing a piece.
       if (buf.text !== finalText) buf.text = finalText
-      flushTextParagraphs(buf, /* includeTail */ true)
+      previewById.set(id, buf)
+      // Preserve insertion order while applying the final text before any
+      // pending deltas for this piece can reach Static.
+      dirtyTextIds.add(id)
+      flushUiFrame(id)
       previewById.delete(id)
+      visibleTextId = null
       if (deps.getIsFrozen()) {
         // Content went into the Static buffer, not yet visible. Keep
         // streamingText showing so the user can still read the response
@@ -350,6 +375,7 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     interruptPreviews() {
       cancelTextFrame()
       cancelThinkingFrame()
+      visibleTextId = null
       deps.setStreamingText("")
       setStreamingActive(false)
       deps.setThinkingText("")
@@ -363,7 +389,7 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
       for (const [, buf] of previewById) {
         if (!buf.text) continue
         if (buf.kind === "text") {
-          flushTextParagraphs(buf, /* includeTail */ true)
+          flushMarkdown(buf, true)
         } else {
           const startedAt = thinkingStartedAt
           const thinkingMs = startedAt !== null ? Math.max(0, Date.now() - startedAt) : 0
@@ -371,6 +397,7 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
         }
       }
       previewById.clear()
+      visibleTextId = null
       thinkingStartedAt = null
       deps.setThinkingText("")
       setThinkingActive(false)
@@ -384,11 +411,17 @@ export function createStreamingPreview(deps: StreamingPreviewDeps): StreamingPre
     },
 
     onStaticFlushed() {
-      if (!pendingClearStreamingState) return
-      pendingClearStreamingState = false
-      cancelTextFrame()
-      deps.setStreamingText("")
-      setStreamingActive(false)
+      if (pendingClearStreamingState) {
+        pendingClearStreamingState = false
+        cancelTextFrame()
+        deps.setStreamingText("")
+        setStreamingActive(false)
+      }
+      for (const [id, buf] of previewById) {
+        if (buf.kind !== "text" || buf.committedOffset === buf.bufferSentOffset) continue
+        buf.committedOffset = buf.bufferSentOffset
+        if (id === visibleTextId) deps.setStreamingText(visibleText(buf))
+      }
     },
 
   }

@@ -121,7 +121,7 @@ describe("flattenRuns", () => {
       { value: " ", bold: false, italic: false, code: false, link: null },
       { value: "c", bold: false, italic: false, code: true, link: null },
       { value: " ", bold: false, italic: false, code: false, link: null },
-      { value: "d", bold: false, italic: false, code: false, link: "https://e.com" },
+      { value: "d", bold: false, italic: false, code: false, link: "https://e.com/" },
     ])
   })
 

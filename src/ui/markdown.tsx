@@ -23,6 +23,11 @@ import type { ColorTokens } from "./theme.js"
 import { useTermWidth } from "./term-width.js"
 import { displayWidth } from "./truncate.js"
 import { formatLatexForTerminal } from "./latex.js"
+import {
+  isMarkdownFenceClose, isMarkdownRule, isMarkdownStandaloneLine, looksLikeTableRow, markdownFenceOpening,
+  markdownMathClose, parseAlignRow, splitTableRow, type TableAlign,
+} from "./markdown-delimiters.js"
+import { isInlineFileReference, terminalLinkTarget, terminalLinkText } from "./terminal-link.js"
 
 // ── Inline parser (bold / italic / inline code / links / math) ──────────
 // Tokenizer over a single line. Returns a flat list of styled runs that
@@ -36,7 +41,23 @@ type InlineRun =
   | { kind: "math"; value: string }
   | { kind: "bold"; runs: InlineRun[] }
   | { kind: "italic"; runs: InlineRun[] }
-  | { kind: "link"; label: string; href: string }
+  | { kind: "link"; label: string; target: string }
+
+function findUnmatchedClosingParen(source: string, start: number): number {
+  let depth = 0
+  for (let i = start; i < source.length; i++) {
+    const char = source[i]
+    if (char === "\\" && (source[i + 1] === "(" || source[i + 1] === ")")) {
+      i++
+    } else if (char === "(") {
+      depth++
+    } else if (char === ")") {
+      if (depth === 0) return i
+      depth--
+    }
+  }
+  return -1
+}
 
 function findUnescapedDollar(src: string, from: number): number {
   for (let i = from; i < src.length; i++) {
@@ -93,7 +114,11 @@ function parseInline(src: string): InlineRun[] {
       const close = src.indexOf("`", i + 1)
       if (close > i) {
         flush()
-        runs.push({ kind: "code", value: src.slice(i + 1, close) })
+        const value = src.slice(i + 1, close)
+        const target = isInlineFileReference(value) ? terminalLinkTarget(value) : undefined
+        runs.push(target
+          ? { kind: "link", label: value, target }
+          : { kind: "code", value })
         i = close + 1
         continue
       }
@@ -144,14 +169,16 @@ function parseInline(src: string): InlineRun[] {
     if (ch === "[") {
       const labelEnd = src.indexOf("]", i + 1)
       if (labelEnd > i && src[labelEnd + 1] === "(") {
-        const hrefEnd = src.indexOf(")", labelEnd + 2)
-        if (hrefEnd > labelEnd) {
+        const start = labelEnd + 2
+        const angled = src[start] === "<"
+        const angleEnd = angled ? src.indexOf(">", start + 1) : -1
+        const hrefEnd = angled ? angleEnd + 1 : findUnmatchedClosingParen(src, start)
+        if (src[hrefEnd] === ")") {
+          const href = angled ? src.slice(start + 1, angleEnd) : src.slice(start, hrefEnd).replace(/\\([()])/g, "$1")
+          const label = src.slice(i + 1, labelEnd).replace(/^`([^`]+)`$/, "$1") || href
+          const target = terminalLinkTarget(href, true)
           flush()
-          runs.push({
-            kind: "link",
-            label: src.slice(i + 1, labelEnd),
-            href: src.slice(labelEnd + 2, hrefEnd),
-          })
+          runs.push(target ? { kind: "link", label, target } : { kind: "text", value: label })
           i = hrefEnd + 1
           continue
         }
@@ -168,9 +195,11 @@ function parseInline(src: string): InlineRun[] {
     // swallowed. Trailing sentence punctuation (`.`,`,`,`!`,etc.) is
     // also stripped so "see https://x.com." renders as link + ".".
     if (ch === "h" && (src.startsWith("http://", i) || src.startsWith("https://", i))) {
-      const m = src.slice(i).match(/^https?:\/\/[^\s<>"'`)\]]+/)
+      const m = src.slice(i).match(/^https?:\/\/[^\s<>"'`\]]+/)
       if (m) {
         let url = m[0]
+        const closingParen = findUnmatchedClosingParen(url, 0)
+        if (closingParen !== -1) url = url.slice(0, closingParen)
         // Strip trailing prose punctuation that almost never belongs in
         // URLs but commonly follows them in writing. Stripped chars
         // stay in `src` — the outer loop's plain-text branch picks
@@ -178,9 +207,10 @@ function parseInline(src: string): InlineRun[] {
         while (url.length > 0 && /[.,;:!?]/.test(url[url.length - 1]!)) {
           url = url.slice(0, -1)
         }
-        if (url.length > "https://".length) {
+        const target = terminalLinkTarget(url)
+        if (target) {
           flush()
-          runs.push({ kind: "link", label: url, href: url })
+          runs.push({ kind: "link", label: url, target })
           i += url.length
           continue
         }
@@ -222,7 +252,7 @@ function renderRuns(runs: InlineRun[], c: ColorTokens, keyPrefix = ""): React.Re
       case "math":   return <Text key={k} color={c.info}>{r.value}</Text>
       case "bold":   return <Text key={k} bold>{renderRuns(r.runs, c, `${k}.`)}</Text>
       case "italic": return <Text key={k} italic>{renderRuns(r.runs, c, `${k}.`)}</Text>
-      case "link":   return <Text key={k} color={c.accent} underline>{r.label || r.href}</Text>
+      case "link":   return <Text key={k} color={c.accent} underline>{terminalLinkText(r.label, r.target)}</Text>
     }
   })
 }
@@ -230,8 +260,6 @@ function renderRuns(runs: InlineRun[], c: ColorTokens, keyPrefix = ""): React.Re
 // ── Block parser ─────────────────────────────────────────────────────────
 // Splits source into block tokens by line. Code fences and lists are the
 // multiline blocks; everything else is per-line.
-
-type TableAlign = "left" | "right" | "center" | "default"
 
 // Note: markdown horizontal rules (`---` / `***` / `___`) are detected in
 // parseBlocks but produce NO block — they're dropped silently. We still
@@ -247,38 +275,6 @@ type Block =
   | { kind: "math"; latex: string }
   | { kind: "quote"; text: string }
   | { kind: "table"; align: TableAlign[]; header: string[]; rows: string[][] }
-
-// ── Table helpers ───────────────────────────────────────────────────────
-// GitHub-flavored Markdown table sniff. A run of rows is a table when the
-// SECOND line is a valid align row (`| --- | :---: | ---: |`). Anything
-// short of that falls through to the paragraph parser unchanged, so plain
-// text that happens to contain `|` is unaffected.
-
-function splitTableRow(line: string): string[] {
-  let t = line.trim()
-  if (t.startsWith("|")) t = t.slice(1)
-  if (t.endsWith("|")) t = t.slice(0, -1)
-  return t.split("|").map(s => s.trim())
-}
-
-function looksLikeTableRow(line: string): boolean {
-  if (!line || !line.includes("|")) return false
-  return splitTableRow(line).length >= 2
-}
-
-function parseAlignRow(line: string): TableAlign[] | null {
-  if (!looksLikeTableRow(line)) return null
-  const cells = splitTableRow(line)
-  const aligns: TableAlign[] = []
-  for (const cell of cells) {
-    // dashes (≥3) optionally bookended by `:` colons
-    if (!/^:?-{3,}:?$/.test(cell)) return null
-    const left = cell.startsWith(":")
-    const right = cell.endsWith(":")
-    aligns.push(left && right ? "center" : right ? "right" : left ? "left" : "default")
-  }
-  return aligns
-}
 
 function parseBlocks(src: string): Block[] {
   const lines = src.split("\n")
@@ -302,12 +298,11 @@ function parseBlocks(src: string): Block[] {
     const trimmed = line.trim()
 
     // ── fence: ```lang ────
-    const fenceMatch = trimmed.match(/^```(\S*)\s*$/)
-    if (fenceMatch) {
-      const lang = fenceMatch[1] ?? ""
+    const lang = markdownFenceOpening(trimmed)
+    if (lang !== undefined) {
       const buf: string[] = []
       i++
-      while (i < lines.length && !(lines[i] ?? "").trim().match(/^```\s*$/)) {
+      while (i < lines.length && !isMarkdownFenceClose((lines[i] ?? "").trim())) {
         buf.push(lines[i] ?? "")
         i++
       }
@@ -320,17 +315,13 @@ function parseBlocks(src: string): Block[] {
     // Preserve prose after a same-line closing delimiter as a paragraph.
     // An opener at EOF remains a streaming partial and is reparsed when the
     // closing delimiter arrives in a later render.
-    const displayDelimiter = trimmed.startsWith("$$")
-      ? { open: "$$", close: "$$" }
-      : trimmed.startsWith("\\[")
-        ? { open: "\\[", close: "\\]" }
-        : null
-    if (displayDelimiter) {
-      const firstBody = trimmed.slice(displayDelimiter.open.length)
-      const sameLineClose = firstBody.indexOf(displayDelimiter.close)
+    const mathClose = markdownMathClose(trimmed)
+    if (mathClose) {
+      const firstBody = trimmed.slice(mathClose.length)
+      const sameLineClose = firstBody.indexOf(mathClose)
       if (sameLineClose >= 0) {
         out.push({ kind: "math", latex: firstBody.slice(0, sameLineClose) })
-        const tail = firstBody.slice(sameLineClose + displayDelimiter.close.length).trim()
+        const tail = firstBody.slice(sameLineClose + mathClose.length).trim()
         if (tail) out.push({ kind: "p", text: tail })
         i++
         continue
@@ -342,10 +333,10 @@ function parseBlocks(src: string): Block[] {
       i++
       while (i < lines.length) {
         const mathLine = lines[i] ?? ""
-        const close = mathLine.indexOf(displayDelimiter.close)
+        const close = mathLine.indexOf(mathClose)
         if (close >= 0) {
           if (close > 0) buf.push(mathLine.slice(0, close))
-          const tail = mathLine.slice(close + displayDelimiter.close.length).trim()
+          const tail = mathLine.slice(close + mathClose.length).trim()
           if (tail) trailingText = tail
           i++
           break
@@ -372,7 +363,7 @@ function parseBlocks(src: string): Block[] {
     // long horizontal lines just take vertical space without adding info,
     // so we drop them entirely (no block emitted). Surrounding blank lines
     // still come through normally so paragraphs around the hr stay spaced.
-    if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(trimmed)) {
+    if (isMarkdownRule(trimmed)) {
       i++
       continue
     }
@@ -462,10 +453,9 @@ function parseBlocks(src: string): Block[] {
     while (
       i < lines.length &&
       (lines[i] ?? "").trim() !== "" &&
-      !/^(#{1,6}\s|>\s?|```|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i] ?? "") &&
-      !(lines[i] ?? "").trimStart().startsWith("$$") &&
-      !(lines[i] ?? "").trimStart().startsWith("\\[") &&
-      !/^(\*{3,}|-{3,}|_{3,})\s*$/.test((lines[i] ?? "").trim())
+      !isMarkdownStandaloneLine(lines[i] ?? "", (lines[i] ?? "").trim()) &&
+      markdownFenceOpening((lines[i] ?? "").trim()) === undefined &&
+      !markdownMathClose((lines[i] ?? "").trimStart())
     ) {
       buf.push(lines[i] ?? "")
       i++
@@ -687,7 +677,9 @@ function TableBlock({
       <>
         {leftPad > 0 && <Text>{" ".repeat(leftPad)}</Text>}
         {atomLine.map((atom, i) => (
-          <Text key={i} {...atomStyleProps(atom.style, isHeader)}>{atom.value}</Text>
+          <Text key={i} {...atomStyleProps(atom.style, isHeader)}>
+            {terminalLinkText(atom.value, atom.style.link)}
+          </Text>
         ))}
         {rightPad > 0 && <Text>{" ".repeat(rightPad)}</Text>}
       </>
@@ -773,8 +765,7 @@ function flattenRuns(runs: InlineRun[], base: AtomStyle = {}): Atom[] {
     } else if (r.kind === "italic") {
       out.push(...flattenRuns(r.runs, { ...base, italic: true }))
     } else if (r.kind === "link") {
-      const label = r.label || r.href
-      if (label) out.push({ style: { ...base, link: r.href }, value: label })
+      if (r.label) out.push({ style: { ...base, link: r.target }, value: r.label })
     }
   }
   return out
