@@ -23,6 +23,7 @@ import type { ColorTokens } from "./theme.js"
 import { useTermWidth } from "./term-width.js"
 import { displayWidth } from "./truncate.js"
 import { formatLatexForTerminal } from "./latex.js"
+import { isInlineFileReference, terminalLinkTarget, terminalLinkText } from "./terminal-link.js"
 
 // ── Inline parser (bold / italic / inline code / links / math) ──────────
 // Tokenizer over a single line. Returns a flat list of styled runs that
@@ -93,7 +94,10 @@ function parseInline(src: string): InlineRun[] {
       const close = src.indexOf("`", i + 1)
       if (close > i) {
         flush()
-        runs.push({ kind: "code", value: src.slice(i + 1, close) })
+        const value = src.slice(i + 1, close)
+        runs.push(isInlineFileReference(value)
+          ? { kind: "link", label: value, href: value }
+          : { kind: "code", value })
         i = close + 1
         continue
       }
@@ -144,13 +148,15 @@ function parseInline(src: string): InlineRun[] {
     if (ch === "[") {
       const labelEnd = src.indexOf("]", i + 1)
       if (labelEnd > i && src[labelEnd + 1] === "(") {
-        const hrefEnd = src.indexOf(")", labelEnd + 2)
-        if (hrefEnd > labelEnd) {
+        const start = labelEnd + 2
+        const angleEnd = src[start] === "<" ? src.indexOf(">", start + 1) : -1
+        const hrefEnd = angleEnd === -1 ? src.indexOf(")", start) : angleEnd + 1
+        if (src[hrefEnd] === ")") {
           flush()
           runs.push({
             kind: "link",
-            label: src.slice(i + 1, labelEnd),
-            href: src.slice(labelEnd + 2, hrefEnd),
+            label: src.slice(i + 1, labelEnd).replace(/^`([^`]+)`$/, "$1"),
+            href: angleEnd === -1 ? src.slice(start, hrefEnd) : src.slice(start + 1, angleEnd),
           })
           i = hrefEnd + 1
           continue
@@ -222,7 +228,13 @@ function renderRuns(runs: InlineRun[], c: ColorTokens, keyPrefix = ""): React.Re
       case "math":   return <Text key={k} color={c.info}>{r.value}</Text>
       case "bold":   return <Text key={k} bold>{renderRuns(r.runs, c, `${k}.`)}</Text>
       case "italic": return <Text key={k} italic>{renderRuns(r.runs, c, `${k}.`)}</Text>
-      case "link":   return <Text key={k} color={c.accent} underline>{r.label || r.href}</Text>
+      case "link": {
+        const label = r.label || r.href
+        const target = terminalLinkTarget(r.href)
+        return target
+          ? <Text key={k} color={c.accent} underline>{terminalLinkText(label, target)}</Text>
+          : <Fragment key={k}>{label}</Fragment>
+      }
     }
   })
 }
@@ -686,9 +698,14 @@ function TableBlock({
     return (
       <>
         {leftPad > 0 && <Text>{" ".repeat(leftPad)}</Text>}
-        {atomLine.map((atom, i) => (
-          <Text key={i} {...atomStyleProps(atom.style, isHeader)}>{atom.value}</Text>
-        ))}
+        {atomLine.map((atom, i) => {
+          const link = atom.style.link ? terminalLinkTarget(atom.style.link) : undefined
+          return (
+            <Text key={i} {...atomStyleProps({ ...atom.style, link }, isHeader)}>
+              {terminalLinkText(atom.value, link)}
+            </Text>
+          )
+        })}
         {rightPad > 0 && <Text>{" ".repeat(rightPad)}</Text>}
       </>
     )
