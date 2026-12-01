@@ -4,7 +4,7 @@ import { Box, Text, useInput } from "ink"
 import { buildToolGrantRules, EDIT_GRANT_TOOLS, READ_GRANT_TOOLS, type ToolGrantRequest } from "../tool-grants.js"
 import type { PermissionRule } from "../permissions.js"
 import { ControlledInput, commandInput, isReturnInput } from "./controlled-input.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { useHideNativeCursor } from "./dialog-frame.js"
 
 interface Props {
@@ -19,6 +19,7 @@ interface Props {
 }
 
 export function ToolGrantDialog({ availableTools, initialTools = [], initialPattern = "", initialDirectory = "", directoryShortcut = false, cwd = process.cwd(), onSave, onCancel }: Props) {
+  const c = useColors()
   useHideNativeCursor()
   // Freeze the reviewed registry snapshot: later MCP registrations cannot join it.
   const [tools] = useState(() => [...new Set(availableTools)].filter(name => name !== "delegate_agent" && name !== "acp_agent").sort())

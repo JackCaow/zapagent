@@ -5,7 +5,7 @@ import wrapAnsi from "wrap-ansi"
 import { ControlledInput } from "./controlled-input.js"
 import { clampCursor, insertAt as insertAtCursor } from "./input-nav.js"
 import { useTerminalFocus } from "./terminal-focus.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { displayWidth } from "./truncate.js"
 import type { AppConfig } from "../config.js"
 import { join, basename, dirname } from "node:path"
@@ -226,6 +226,7 @@ export function Prompt({
   disableHistoryNav,
   noTopMargin = false,
 }: PromptProps) {
+  const c = useColors()
   // Cursor offset is owned by Prompt now — ControlledInput is fully
   // controlled. Reset to value end on every inputEpoch bump (external
   // rewrites: history nav, attachImageWithPlaceholder, slash autocomplete,

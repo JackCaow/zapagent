@@ -5,7 +5,7 @@
 // replaceAtToken; the file content itself is inlined into the model
 // message at submit time (App.tsx handleSubmit).
 import { Box, Text } from "ink"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 const VISIBLE_ROWS = 12
 
@@ -15,6 +15,7 @@ interface Props {
 }
 
 export function FilePalette({ entries, selected }: Props) {
+  const c = useColors()
   if (entries.length === 0) return null
   // Window the list around the selection — same windowing rule as
   // SlashPalette so the popup never exceeds VISIBLE_ROWS.

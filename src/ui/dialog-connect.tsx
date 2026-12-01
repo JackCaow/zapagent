@@ -9,7 +9,7 @@ import { DialogFrame } from "./dialog-frame.js"
 import { PickerDialog } from "./dialog-picker.js"
 import { TextField } from "./text-field.js"
 import { commandInput, isReturnInput } from "./controlled-input.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { ModelDialog } from "./dialog-model.js"
 import { ContextWindowDialog } from "./dialog-context-window.js"
 import { CodexLoginDialog } from "./dialog-codex-login.js"
@@ -47,6 +47,7 @@ export function saveConnection(config: AppConfig, draft: Draft): AppConfig {
 
 /** Persist the connection first, then guide new connections through model selection. */
 export function ConnectDialog({ onAgentSelected, config, onSave, onCommit, onCancel }: Props) {
+  const c = useColors()
   const [step, setStep] = useState<Step>("connections")
   const [index, setIndex] = useState(0)
   const [deleting, setDeleting] = useState(false)

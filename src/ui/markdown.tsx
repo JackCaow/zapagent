@@ -18,7 +18,8 @@
 import { Fragment } from "react"
 import { Box, Text } from "ink"
 import { CodeBlock } from "./code-block.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
+import type { ColorTokens } from "./theme.js"
 import { useTermWidth } from "./term-width.js"
 import { displayWidth } from "./truncate.js"
 import { formatLatexForTerminal } from "./latex.js"
@@ -212,15 +213,15 @@ function parseInline(src: string): InlineRun[] {
   return runs
 }
 
-function renderRuns(runs: InlineRun[], keyPrefix = ""): React.ReactNode {
+function renderRuns(runs: InlineRun[], c: ColorTokens, keyPrefix = ""): React.ReactNode {
   return runs.map((r, i) => {
     const k = `${keyPrefix}${i}`
     switch (r.kind) {
       case "text":   return <Fragment key={k}>{r.value}</Fragment>
       case "code":   return <Text key={k} color={c.warning}>{r.value}</Text>
       case "math":   return <Text key={k} color={c.info}>{r.value}</Text>
-      case "bold":   return <Text key={k} bold>{renderRuns(r.runs, `${k}.`)}</Text>
-      case "italic": return <Text key={k} italic>{renderRuns(r.runs, `${k}.`)}</Text>
+      case "bold":   return <Text key={k} bold>{renderRuns(r.runs, c, `${k}.`)}</Text>
+      case "italic": return <Text key={k} italic>{renderRuns(r.runs, c, `${k}.`)}</Text>
       case "link":   return <Text key={k} color={c.accent} underline>{r.label || r.href}</Text>
     }
   })
@@ -518,9 +519,8 @@ function wrapMathForTerminal(source: string, width: number): string[] {
 
 // ── Renderer ─────────────────────────────────────────────────────────────
 
-const HEADING_COLORS = [c.accent, c.accent, c.text.primary, c.text.primary, c.text.secondary, c.text.secondary]
-
 function DisplayMath({ latex }: { latex: string }) {
+  const c = useColors()
   const termWidth = useTermWidth()
   const formatted = formatLatexForTerminal(latex)
   const lines = wrapMathForTerminal(formatted, Math.max(12, termWidth - 8))
@@ -552,6 +552,7 @@ function ListLine({
   textColor: string
   runs: InlineRun[]
 }) {
+  const c = useColors()
   const termWidth = useTermWidth()
   const markerWidth = marker.length
   // Markdown is rendered inside the AgentMessage's IndentedRow content
@@ -564,7 +565,7 @@ function ListLine({
         <Text color={markerColor}>{marker}</Text>
       </Box>
       <Box width={bodyWidth} flexDirection="column">
-        <Text color={textColor}>{renderRuns(runs)}</Text>
+        <Text color={textColor}>{renderRuns(runs, c)}</Text>
       </Box>
     </Box>
   )
@@ -600,6 +601,7 @@ function TableBlock({
   header: string[]
   rows: string[][]
 }) {
+  const c = useColors()
   // useTermWidth() so a stdout resize re-renders the table through React's
   // memo barriers — matches the same pattern ListLine adopted in upstream's
   // resize fix (commit 772399d).
@@ -894,22 +896,22 @@ function wrapAtoms(atoms: Atom[], width: number): Atom[][] {
   return lines.length > 0 ? lines : [[]]
 }
 
-function renderBlock(block: Block, key: number): React.ReactNode {
+function renderBlock(block: Block, key: number, c: ColorTokens): React.ReactNode {
   switch (block.kind) {
     case "blank":
       return <Box key={key} height={1} />
     case "h":
       return (
         <Box key={key} marginTop={block.level <= 2 ? 1 : 0}>
-          <Text bold color={HEADING_COLORS[block.level - 1]}>
-            {renderRuns(parseInline(block.text))}
+          <Text bold color={block.level <= 2 ? c.accent : block.level <= 4 ? c.text.primary : c.text.secondary}>
+            {renderRuns(parseInline(block.text), c)}
           </Text>
         </Box>
       )
     case "p":
       return (
         <Box key={key}>
-          <Text color={c.text.primary}>{renderRuns(parseInline(block.text))}</Text>
+          <Text color={c.text.primary}>{renderRuns(parseInline(block.text), c)}</Text>
         </Box>
       )
     case "quote":
@@ -972,10 +974,11 @@ function renderBlock(block: Block, key: number): React.ReactNode {
 }
 
 export function Markdown({ source }: { source: string }) {
+  const c = useColors()
   const blocks = parseBlocks(source)
   return (
     <Box flexDirection="column">
-      {blocks.map(renderBlock)}
+      {blocks.map((block, index) => renderBlock(block, index, c))}
     </Box>
   )
 }

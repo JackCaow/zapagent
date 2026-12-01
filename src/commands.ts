@@ -32,6 +32,7 @@ export interface CommandResult {
     | "show_permissions"
     | "open_mode_picker"
     | "set_permission_mode"
+    | "theme"
     | "open_rewind"
     | "open_recovery"
     | "set_effort"
@@ -115,6 +116,7 @@ export function parseCommand(input: string): CommandResult | null {
           "  /mcp             — Manage MCP servers",
           "  /connect         — Set up provider & API key",
           "  /model [name]    — Show or switch model",
+          "  /theme [name]    — Preview or switch the terminal theme",
           "  /effort [value]  — Set reasoning_effort (off | cycle | <value>)",
           "  /mem             — Browse memory (list/show/forget)",
           "  /sessions        — Browse saved sessions",
@@ -146,6 +148,9 @@ export function parseCommand(input: string): CommandResult | null {
     case "model":
       if (!rest) return { type: "open_model_picker" }
       return { type: "set_model", value: rest }
+
+    case "theme":
+      return { type: "theme", value: rest.trim() }
 
     case "effort":
       // `/effort`         → show current + next value (preview)

@@ -21,7 +21,7 @@
 // today, available for future fields). It runs against both typed AND
 // pasted text, so the sanitization story is uniform.
 import { Box, Text, useInput, usePaste } from "ink"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { isReturnInput, textBeforeReturn } from "./controlled-input.js"
 
 export interface TextFieldProps {
@@ -66,6 +66,7 @@ export function textFieldSubmittedValue(
 }
 
 export function TextField(props: TextFieldProps) {
+  const c = useColors()
   const { value, onChange, onSubmit, onCancel, isActive,
           placeholder, hint, displayValue, masked, transform } = props
 

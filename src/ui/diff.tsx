@@ -18,18 +18,9 @@ import { Box, Text } from "ink"
 import { tokenize, type ThemedToken } from "./highlight.js"
 import { fontStyleToProps } from "./code-block.js"
 import { displayWidth } from "./truncate.js"
-import { c } from "./theme.js"
+import { useTheme } from "./theme-context.js"
+import type { ThemeId } from "./theme.js"
 import { useTermWidth } from "./term-width.js"
-
-// ── Diff palette ────────────────────────────────────────────────────────
-// Mirrors the diff scope colors in highlight.ts's theme. Background tints
-// are *very* dim so syntax-highlighted body text on top stays legible.
-const DIFF_PLUS_FG  = "#8aa755"   // olive
-const DIFF_MINUS_FG = "#c8543a"   // brick
-const DIFF_PLUS_BG  = "#1a2415"   // dim olive
-const DIFF_MINUS_BG = "#2a1715"   // dim brick
-const HUNK_HEADER_FG = c.text.faint
-const GUTTER_FG      = c.text.faint
 
 // ── Parser ──────────────────────────────────────────────────────────────
 type Kind = "header" | "context" | "added" | "removed"
@@ -162,15 +153,17 @@ interface RowProps {
 const ASSUMED_OUTER_INDENT = 5
 
 function DiffRow({ line, gutterWidth, filetype }: RowProps) {
+  const { id, colors: c } = useTheme()
+  const termWidth = useTermWidth()
   if (line.kind === "header") {
-    return <Text wrap="truncate-end" color={HUNK_HEADER_FG}>{line.text}</Text>
+    return <Text wrap="truncate-end" color={c.text.faint}>{line.text}</Text>
   }
 
   const oldStr = line.oldNo !== undefined ? String(line.oldNo).padStart(gutterWidth) : " ".repeat(gutterWidth)
   const newStr = line.newNo !== undefined ? String(line.newNo).padStart(gutterWidth) : " ".repeat(gutterWidth)
   const marker = line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "
-  const fg     = line.kind === "added" ? DIFF_PLUS_FG : line.kind === "removed" ? DIFF_MINUS_FG : c.text.muted
-  const bg     = line.kind === "added" ? DIFF_PLUS_BG : line.kind === "removed" ? DIFF_MINUS_BG : undefined
+  const fg     = line.kind === "added" ? c.diff.added : line.kind === "removed" ? c.diff.removed : c.text.muted
+  const bg     = line.kind === "added" ? c.diff.addedBackground : line.kind === "removed" ? c.diff.removedBackground : undefined
 
   // Empty body → render a single space so the row keeps its background.
   const body = line.text === "" ? " " : line.text
@@ -181,7 +174,6 @@ function DiffRow({ line, gutterWidth, filetype }: RowProps) {
   // line-number column but still keep the marker — matches the
   // conventional diff viewer (and Claude Code's NAPI-driven renderer)
   // where you can tell at a glance "this row is part of a -/+ change".
-  const termWidth = useTermWidth()
   const gutterText = `${oldStr} ${newStr} │ `
   const blankGutter = " ".repeat(gutterText.length)
   const prefixCols = gutterText.length + 2 // + marker(1) + space(1)
@@ -200,9 +192,9 @@ function DiffRow({ line, gutterWidth, filetype }: RowProps) {
     <Fragment>
       {chunks.map((chunk, i) => (
         <Text key={i} {...(bg ? { backgroundColor: bg } : {})}>
-          <Text color={GUTTER_FG}>{i === 0 ? gutterText : blankGutter}</Text>
+          <Text color={c.text.faint}>{i === 0 ? gutterText : blankGutter}</Text>
           <Text color={fg}>{marker} </Text>
-          <Text>{renderBody(chunk, filetype, fg)}</Text>
+          <Text>{renderBody(chunk, filetype, fg, id)}</Text>
         </Text>
       ))}
     </Fragment>
@@ -232,9 +224,9 @@ function wrapBody(text: string, width: number): string[] {
   return out
 }
 
-function renderBody(text: string, filetype: string, fallbackFg: string): React.ReactNode {
+function renderBody(text: string, filetype: string, fallbackFg: string, theme: ThemeId): React.ReactNode {
   if (!filetype) return <Text color={fallbackFg}>{text}</Text>
-  const tokens = tokenize(text, filetype)
+  const tokens = tokenize(text, filetype, theme)
   if (!tokens || tokens.length === 0) return <Text color={fallbackFg}>{text}</Text>
   // Diffs are line-by-line; tokenize returned an array (one entry, since the
   // input had no newline). Apply colors + font style; fall back to the +/-

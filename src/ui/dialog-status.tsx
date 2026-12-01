@@ -11,7 +11,7 @@ import { Box, Text, useInput } from "ink"
 import { buildStatusText, type StatusContextDiagnostics, type StatusDiagnostics, type StatusUsageDetail } from "../commands/status.js"
 import type { AppConfig } from "../config.js"
 import type { ContextBudgetSnapshot } from "../context-budget.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { isReturnInput } from "./controlled-input.js"
 import {
   cacheMemoryAuditPath,
@@ -41,6 +41,7 @@ export function StatusDialog({
   cwd,
   onCancel,
 }: Props) {
+  const c = useColors()
   useInput((input, key) => {
     if (key.escape || isReturnInput(input, key)) onCancel()
   })

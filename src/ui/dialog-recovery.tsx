@@ -8,7 +8,8 @@ import type {
 } from "../../zapsdk/index.js"
 import { commandInput, isReturnInput } from "./controlled-input.js"
 import { DialogFrame } from "./dialog-frame.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
+import type { ColorTokens } from "./theme.js"
 import { truncateToWidth } from "./truncate.js"
 
 type Phase = "loading" | "ready" | "merging" | "cleaning" | "pruning" | "error"
@@ -27,6 +28,7 @@ interface Props {
 }
 
 export function RecoveryDialog({ center, onMutation, onCancel }: Props) {
+  const c = useColors()
   const [snapshot, setSnapshot] = useState<RecoveryCenterSnapshot | null>(null)
   const [phase, setPhase] = useState<Phase>("loading")
   const [idx, setIdx] = useState(0)
@@ -182,7 +184,7 @@ export function RecoveryDialog({ center, onMutation, onCancel }: Props) {
           const active = index === idx
           return (
             <Box key={entry.id} marginTop={1} flexDirection="column">
-              <Text color={active ? c.text.primary : statusColor(entry.status)} bold={active}>
+              <Text color={active ? c.text.primary : statusColor(entry.status, c)} bold={active}>
                 {`${active ? "◆" : "◇"} ${actionLabel(entry.action)} ${entry.title} · ${entry.status}`}
               </Text>
               <Text color={c.text.faint}>
@@ -218,7 +220,7 @@ function actionLabel(action: RecoveryCenterEntry["action"]): string {
   return "[inspect]"
 }
 
-function statusColor(status: string): string {
+function statusColor(status: string, c: ColorTokens): string {
   if (status.includes("ready") || status.includes("preserved")) return c.accent
   if (status.includes("blocked") || status.includes("missing") || status.includes("failed")) return c.error
   return c.text.muted

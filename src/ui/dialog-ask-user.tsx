@@ -7,7 +7,7 @@ import { useState } from "react"
 import { Box, Text, useInput } from "ink"
 import type { AskUserAnswer, AskUserQuestion } from "../../zapsdk/index.js"
 import { DialogFrame } from "./dialog-frame.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { commandInput, isReturnInput, textBeforeReturn } from "./controlled-input.js"
 
 interface Props {
@@ -16,6 +16,7 @@ interface Props {
 }
 
 export function AskUserBar({ questions, onDone }: Props) {
+  const c = useColors()
   const [qIndex, setQIndex] = useState(0)
   const [answers, setAnswers] = useState<AskUserAnswer[]>([])
   const [idx, setIdx] = useState(0)

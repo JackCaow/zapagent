@@ -578,9 +578,10 @@ export function useTurnDispatcher(
         )
         return
       }
-      // Project access needs to remain reachable with pending or failed work.
+      // Project access and appearance are local controls available even
+      // while a turn runs or the follow-up queue is paused.
       const control = parseCommand(value)
-      if (isGoalSessionControl(value) || (!opts.editingMessageId && control?.type === "show_permissions")) {
+      if (isGoalSessionControl(value) || (!opts.editingMessageId && (control?.type === "show_permissions" || control?.type === "theme"))) {
         pushHistory(value)
         addLog("user", displayForm, undefined, undefined, undefined, { restore: false })
         await dispatchCommand(expandPastes(value), { displayText: displayForm })

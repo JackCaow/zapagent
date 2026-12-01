@@ -3,10 +3,10 @@
 // Permissions all reduce to "scroll a list, hit Enter to commit". The
 // caller owns the option list + commit semantics; this component handles
 // only the keyboard nav + visual selection.
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Box, Text, useInput } from "ink"
 import { DialogFrame } from "./dialog-frame.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { displayWidth } from "./truncate.js"
 import { appLogger } from "../singletons.js"
 import { isReturnInput } from "./controlled-input.js"
@@ -20,6 +20,7 @@ export interface PickerOption {
   label: string
   /** Optional dim suffix (e.g. "(current)" or a description). */
   meta?: string
+  preview?: ReactNode
   /** When true, row is rendered dim and skipped during nav. */
   disabled?: boolean
 }
@@ -47,6 +48,7 @@ export const PickerDialog = memo(function PickerDialog({
   hint = "↑/↓ select  ⏎ confirm  esc cancel",
   maxRows = 12,
 }: Props) {
+  const c = useColors()
   const [idx, setIdx] = useState(() => clampToEnabled(options, initialIndex))
   useEffect(() => {
     setIdx(current => clampToEnabled(options, current))
@@ -124,6 +126,7 @@ export const PickerDialog = memo(function PickerDialog({
           const pad = " ".repeat(Math.max(0, labelColWidth - displayWidth(opt.label)))
           return (
             <Box key={opt.id}>
+              {opt.preview && <Box marginRight={1} flexShrink={0}>{opt.preview}</Box>}
               <Text color={fg} bold={active}>{opt.label}{pad}</Text>
               {opt.meta && (
                 <Text color={metaFg}>{` ${opt.meta}`}</Text>

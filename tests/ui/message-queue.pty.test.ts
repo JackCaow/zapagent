@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { resolve, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { writeFileAtomic } from "../../src/utils/secure-write.js"
+import { TAGLINE } from "../../src/ui/logo.js"
 
 const ptyTest = process.env.RUN_TUI_PTY_TESTS === "1" ? it : it.skip
 ptyTest("real App manages independent follow-ups and Steers at a safe boundary", async () => {
@@ -65,7 +66,7 @@ ptyTest("real App manages independent follow-ups and Steers at a safe boundary",
     // Run the actual CLI/App/hook/SDK graph, not a mock QueuePanel fixture.
     tmux("new-session", "-d", "-s", "queue", "-x", "140", "-y", "42", "-c", root,
       `exec env ZAPCODE_DATA_DIR=${quote(root)} ZAPCODE_VM=0 ZAP_TEST_PREPARATION_GATE=${quote(preparationGate)} ${quote(process.execPath)} --preload ${quote(resolve("tests/fixtures/delayed-turn-preparation.ts"))} ${quote(resolve("src/index.tsx"))}`)
-    await settle(screen => screen.includes("zapAgent") && screen.includes("Fixture/fixture"))
+    await settle(screen => screen.includes(TAGLINE) && screen.includes("Fixture/fixture"))
     // A retained palette draft must not process Enter/Tab behind the manager.
     literal("/help")
     await settle(screen => screen.includes("❯ /help"))
@@ -268,7 +269,7 @@ ptyTest("real App opens provider repair behind a failed queue head without retry
   try {
     tmux("new-session", "-d", "-s", "recovery", "-x", "130", "-y", "42", "-c", root,
       `exec env ZAPCODE_DATA_DIR=${quote(root)} ZAPCODE_VM=0 ${quote(process.execPath)} ${quote(resolve("src/index.tsx"))}`)
-    await settle(screen => screen.includes("zapAgent") && screen.includes("Fixture/fixture"))
+    await settle(screen => screen.includes(TAGLINE) && screen.includes("Fixture/fixture"))
     await send("ROOT_TASK")
     await settle(() => calls === 1)
     await send("FAILED_TASK")

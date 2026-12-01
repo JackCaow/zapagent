@@ -7,8 +7,8 @@
 // info lives in the Footer, not here.
 
 import { Box, Text } from "ink"
-import { LOGO_LINES } from "./logo.js"
-import { c } from "./theme.js"
+import { LOGO_LINES, TAGLINE } from "./logo.js"
+import { useColors } from "./theme-context.js"
 import { VERSION } from "../version.js"
 
 // Heights below which the full ASCII logo eats too much vertical real
@@ -22,12 +22,14 @@ interface WelcomeProps {
 }
 
 function CompactLogo() {
+  const c = useColors()
   return (
     <Text color={c.accent} bold>{"⚡  ZAP"}</Text>
   )
 }
 
 function FullLogo() {
+  const c = useColors()
   return (
     <Box flexDirection="column">
       {LOGO_LINES.map((line, i) => (
@@ -38,6 +40,7 @@ function FullLogo() {
 }
 
 function FirstRunHint() {
+  const c = useColors()
   return (
     <Box marginTop={1}>
       <Text color={c.warning} bold>{"▸ "}</Text>
@@ -48,6 +51,7 @@ function FirstRunHint() {
 }
 
 export function Welcome({ hasApiKey = true }: WelcomeProps) {
+  const c = useColors()
   const rows = process.stdout.rows ?? 24
   const compactLogo = rows < COMPACT_ROWS_THRESHOLD
 
@@ -55,7 +59,7 @@ export function Welcome({ hasApiKey = true }: WelcomeProps) {
     <Box flexDirection="column" marginY={1} paddingLeft={2}>
       {compactLogo ? <CompactLogo /> : <FullLogo />}
       <Box marginTop={compactLogo ? 0 : 1}>
-        <Text color={c.text.ghost} italic>zapAgent. Code flows.</Text>
+        <Text color={c.text.ghost} italic>{TAGLINE}</Text>
       </Box>
       <Box>
         <Text color={c.text.faint}>{`v${VERSION}`}</Text>

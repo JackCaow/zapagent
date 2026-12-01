@@ -1,10 +1,11 @@
 /** @jsxImportSource react */
 import { Box, Text } from "ink"
 import { generatedImageArtifact } from "../../zapsdk/utils/generated-image.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 
 /** Stored pixels are small, validated RGB data; no file reads or provider ANSI. */
 export function GeneratedImageResult({ meta }: { meta: unknown }) {
+  const c = useColors()
   const image = generatedImageArtifact(meta)
   if (!image) return null
   const thumbnail = image.thumbnail

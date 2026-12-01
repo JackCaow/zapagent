@@ -10,7 +10,7 @@
 // TextAttributes bit flags; here we splay the bits into named JSX props.
 import { Box, Text } from "ink"
 import { tokenize, type ThemedToken } from "./highlight.js"
-import { c } from "./theme.js"
+import { useTheme } from "./theme-context.js"
 
 // Shiki's FontStyle enum (textmate convention).
 const FS_ITALIC        = 1
@@ -45,10 +45,11 @@ interface Props {
 }
 
 export function CodeBlock({ code, lang = "", bare = false }: Props) {
+  const { id, colors: c } = useTheme()
   const trimmed = code.replace(/\n+$/, "")
-  const tokens = tokenize(trimmed, lang)
+  const tokens = tokenize(trimmed, lang, id)
   const lines: React.ReactNode[] = tokens
-    ? tokens.map((line, i) => <Text key={i}>{renderLine(line)}</Text>)
+    ? tokens.map((line, i) => <Text key={i}>{renderLine(line, c.text.muted)}</Text>)
     : trimmed.split("\n").map((line, i) => (
         <Text key={i} color={c.text.muted}>{line || " "}</Text>
       ))
@@ -79,13 +80,13 @@ export function CodeBlock({ code, lang = "", bare = false }: Props) {
   )
 }
 
-function renderLine(line: ThemedToken[]): React.ReactNode {
+function renderLine(line: ThemedToken[], fallbackColor: string): React.ReactNode {
   // Empty source line → single space so the row doesn't collapse to 0 height.
   if (line.length === 0) return " "
   return line.map((tok, j) => {
     const style = fontStyleToProps(tok.fontStyle)
     return (
-      <Text key={j} color={tok.color ?? c.text.muted} {...style}>
+      <Text key={j} color={tok.color ?? fallbackColor} {...style}>
         {tok.content}
       </Text>
     )

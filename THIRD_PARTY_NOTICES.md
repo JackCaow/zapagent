@@ -46,6 +46,20 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Imported terminal palettes
+
+Zap's terminal color mappings and the corresponding bundled Shiki syntax
+themes draw from these upstream projects. The MIT permission and warranty
+terms in the Modified Ink component section also apply to these themes.
+
+- [GitHub Dark Default](https://github.com/primer/github-vscode-theme/blob/main/LICENSE).
+  Copyright (c) 2020 Primer.
+- [Gruvbox Dark Hard](https://github.com/jdinhify/vscode-theme-gruvbox/blob/main/LICENSE).
+  Copyright © 2017 JD. Based on [Gruvbox](https://github.com/morhetz/gruvbox)
+  by Pavel Pertsev.
+- [Catppuccin Mocha](https://github.com/catppuccin/vscode/blob/main/LICENSE).
+  Copyright (c) 2021 Catppuccin.
+
 ## Watch browser animation
 
 The offline Watch page embeds Motion 14.3.0 (MIT), including Framer Motion,

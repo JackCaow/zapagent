@@ -8,7 +8,7 @@ import { DialogFrame } from "./dialog-frame.js"
 import { PickerDialog } from "./dialog-picker.js"
 import { TextField } from "./text-field.js"
 import { commandInput, isReturnInput } from "./controlled-input.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { useTermWidth } from "./term-width.js"
 import { displayWidth, truncateToWidth } from "./truncate.js"
 import { ModelMetadataDialog } from "./dialog-model-metadata.js"
@@ -24,6 +24,7 @@ type ProviderTabId = string | typeof claudeTabId | null
 interface ProviderTab { id: ProviderTabId; label: string }
 
 function ProviderTabs({ tabs, index, width }: { tabs: ProviderTab[]; index: number; width: number }) {
+  const c = useColors()
   const labels = tabs.map((tab, i) => {
     const name = truncateToWidth(tab.label, Math.max(1, width - 6))
     return i === index ? `[${name}]` : name
@@ -53,6 +54,7 @@ function ProviderTabs({ tabs, index, width }: { tabs: ProviderTab[]; index: numb
 }
 
 export function ModelDialog({ config, includeClaude = false, claudeModel, initialProviderId, setup = false, onSave, onCommit, onCancel }: Props) {
+  const c = useColors()
   const width = Math.max(10, useTermWidth() - 2)
   const [height, setHeight] = useState(process.stdout.rows ?? 24)
   useEffect(() => {

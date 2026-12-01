@@ -9,7 +9,7 @@ import { globalMdStore, mdStore } from "../singletons.js"
 import { DialogFrame } from "./dialog-frame.js"
 import { PickerDialog, type PickerOption } from "./dialog-picker.js"
 import { Markdown } from "./markdown.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
 import { commandInput } from "./controlled-input.js"
 import {
   deleteScopedMemoryRecord,
@@ -79,6 +79,7 @@ function MemDetail({
   onBack: () => void
   onDelete: () => void
 }) {
+  const c = useColors()
   const [confirming, setConfirming] = useState(false)
   const reviewNotices = formatScopedMemoryReviewNotices(rec)
   const suggestionNotices = formatScopedMemorySuggestionNotices(rec)

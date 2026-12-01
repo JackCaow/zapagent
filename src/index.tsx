@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { spawn } from "node:child_process"
 import { parseWatchArgs } from "./watch/args.js";
 import { VERSION } from "./version.js"
+import { TAGLINE } from "./ui/logo.js"
 import { loadDotEnvFile } from "./dotenv.js"
 import { devtoolsPortFromArgs, isHeadlessInvocation } from "./cli-routing.js"
 
@@ -12,7 +13,7 @@ import { devtoolsPortFromArgs, isHeadlessInvocation } from "./cli-routing.js"
 let args = process.argv.slice(2)
 if (args.includes("--help") || args.includes("-h")) {
   console.log(`
-zapAgent v${VERSION} — Code flows.
+zapAgent v${VERSION} — ${TAGLINE}
 
 Usage:
   zapAgent [options]
@@ -40,6 +41,7 @@ Non-interactive mode (no TUI):
 
 Slash commands (inside TUI):
   /connect          Connect an AI provider (Anthropic, OpenAI, etc.)
+  /theme [name]     Preview or switch the terminal theme
   /config           Open configuration
   /clear            Clear the current conversation
   /compact          Summarize and compact conversation history

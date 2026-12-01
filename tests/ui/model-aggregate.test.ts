@@ -14,6 +14,7 @@ const fixture = String.raw`
       return [slots[index], next => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }]; },
     useRef: value => { const index = position++; return slots[index] ??= { current: value }; },
     useEffect() {},
+    useContext: context => context._currentValue,
   }));
   mock.module("ink", () => ({ Box: "Box", Text: "Text", useInput: callback => { input = callback; }, usePaste() {} }));
   mock.module("./src/ui/dialog-frame.js", () => ({ DialogFrame: "DialogFrame" }));

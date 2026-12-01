@@ -75,6 +75,28 @@ Supported providers:
 - OpenAI Responses (`/responses`)
 - Compatible endpoints using either OpenAI protocol
 
+### Terminal themes
+
+Enter `/theme` to browse color previews. Use the arrow keys to select a
+theme, Enter to apply it, or Esc to close the picker. You can also enter
+`/theme fjord` to switch directly. Zap saves the choice across restarts.
+
+| Theme ID | Palette | Terminal background |
+| --- | --- | --- |
+| `tundra` | Moss green (default) | Dark |
+| `fjord` | Glacier blue | Dark |
+| `ember` | Burnt orange | Dark |
+| `orchid` | Lilac violet | Dark |
+| `obsidian` | Muted blue slate with amber and rose status colors | Near black (`#090b10`) |
+| `github-dark-default` | GitHub blue and neutral grays | Near black (`#0d1117`) |
+| `gruvbox-dark-hard` | Amber, olive and warm gray | Warm black (`#1d2021`) |
+| `catppuccin-mocha` | Mauve, mint and soft pastels | Deep lilac (`#1e1e2e`) |
+| `parchment` | Blue-green ink on warm paper | Light |
+
+Choose a palette that matches your terminal's background. Zap uses it for
+the interactive UI and new output, including code highlighting and diffs.
+Text already printed to terminal scrollback keeps the colors it was printed with.
+
 ### Local Codex and Claude Code sessions
 
 In the Zap terminal, open `/connect → New connection` and choose **OpenAI Codex
@@ -183,6 +205,7 @@ can view the transcript before deciding whether to send another copy.
 | `/help` | Show command reference |
 | `/connect` | Set up provider & API key |
 | `/model` | Search and switch models across all configured connections |
+| `/theme` | Preview or switch terminal color themes |
 | `/effort` | Set reasoning effort (`off`, `cycle`, or a provider value) |
 | `/agent` | List conversation agents (`agy`, `codex`, `claude-code`); `/agent <id>` sends messages to that agent, `/agent zap` switches back |
 | `/mode` | Choose Auto (default), Manual, or Bypass. Shift+Tab cycles Auto and Manual when idle. |

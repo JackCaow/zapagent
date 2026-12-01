@@ -16,7 +16,8 @@
 import { memo } from "react"
 import { Box, Text } from "ink"
 import type { ContextBudgetSnapshot } from "../context-budget.js"
-import { c } from "./theme.js"
+import { useColors } from "./theme-context.js"
+import { DEFAULT_THEME, type ColorTokens } from "./theme.js"
 
 const VERBOSE = process.env.ZAPCODE_VERBOSE_CTX === "1"
 
@@ -27,6 +28,7 @@ interface Props {
 export function tokenWarningText(
   contextBudget: ContextBudgetSnapshot,
   options: { verbose?: boolean } = {},
+  c: ColorTokens = DEFAULT_THEME.colors,
 ): { text: string; color: string } | null {
   if (contextBudget.usage.source === "pending") return null
   const percentLeft = contextBudget.percentUntilCompact
@@ -47,15 +49,9 @@ export function tokenWarningText(
 }
 
 export const TokenWarning = memo(function TokenWarning({ contextBudget }: Props) {
-  const warning = tokenWarningText(contextBudget)
+  const c = useColors()
+  const warning = tokenWarningText(contextBudget, {}, c)
   if (!warning) return null
-  if (warning.color === c.warning) {
-    return (
-      <Box paddingX={1}>
-        <Text color={warning.color}>{warning.text}</Text>
-      </Box>
-    )
-  }
   return (
     <Box paddingX={1}>
       <Text color={warning.color}>{warning.text}</Text>
