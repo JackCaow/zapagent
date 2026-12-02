@@ -163,6 +163,11 @@ zap's own turns (thinking, text, tool rows, diffs, errors, run divider).
 - `/agent` lists agents, `/agent <id>` switches, `/agent zap` (or `off`)
   switches back. `activeAgent` is session-scoped like `permissionMode`:
   cleared on load and stripped on save.
+- `/agent agy` starts the installed [Antigravity ACP server](https://antigravity.google/docs/cli/acp)
+  with `agy acp` over stdio and reuses its sign-in. Zap sets the native
+  session mode and selects a temporary copy of Antigravity settings with
+  Strict tool permissions so the existing Zap approval policy receives
+  tool requests. The standalone settings and their deny rules are preserved.
 - `RemoteAgentManager` (`src/agent/remote-agent.ts`) keeps one agent process
   and ACP session alive across turns, so the agent keeps its own context. It
   is replaced on agent or cwd change, dropped after a failed turn, and

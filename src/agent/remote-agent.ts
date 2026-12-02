@@ -10,6 +10,7 @@ import { createLocalProcessBroker } from "../../zapsdk/execution/process.js"
 import type { ApprovalCallback, ApprovalContext } from "../../zapsdk/tools/executor.js"
 import { VERSION } from "../version.js"
 import { createNativeWorkspace, type NativePreview, type NativeShell } from "./native-workspace.js"
+import { createAgyPermissionProfile, isNativeAgy } from "./agy-acp.js"
 import type { PermissionMode } from "../config.js"
 
 /** Host hooks shared across the native session. Approval is per turn. */
@@ -208,9 +209,20 @@ function codexWorkspaceSpec(spec: AcpAgentSpec, endpoint: NonNullable<ReturnType
 
 /** Agents inherit zap's environment, like any host process zap starts. */
 function spawnTransport(spec: AcpAgentSpec, cwd: string): AcpTransport {
-  return stdioTransport(createLocalProcessBroker().spawnCommand(spec.command, spec.args ?? [], {
-    cwd, hostHome: true, environment: spec.env, stdin: "pipe",
-  }))
+  const profile = isNativeAgy(spec) ? createAgyPermissionProfile() : undefined
+  const disposeProfile = () => { try { profile?.dispose() } catch { /* best-effort process cleanup */ } }
+  try {
+    const transport = stdioTransport(createLocalProcessBroker().spawnCommand(spec.command,
+      [...(spec.args ?? []), ...(profile?.args ?? [])], {
+        cwd, hostHome: true, environment: spec.env, stdin: "pipe",
+      }))
+    if (!profile) return transport
+    void transport.exited.then(disposeProfile)
+    return { ...transport, kill: () => { transport.kill?.(); disposeProfile() } }
+  } catch (error) {
+    disposeProfile()
+    throw error
+  }
 }
 
 export const remoteAgents = new RemoteAgentManager()

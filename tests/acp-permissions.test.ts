@@ -93,12 +93,35 @@ describe("ACP agent permission requests", () => {
       .toBe("acp_agy_edit")
   })
 
+  it("does not use opaque or conflicting provider inputs to grant normal file access", () => {
+    const file = join(cwd, "a.txt")
+    expect(target("agy", { kind: "read", rawInput: { Path: file } }).name).toBe("acp_agy_read")
+    expect(target("other", { kind: "edit", rawInput: { Path: file, Content: "x" } }).name).toBe("acp_other_edit")
+    for (const Path of ["elsewhere.txt", join(root, "elsewhere.txt")]) {
+      expect(target("agy", { kind: "edit", locations: [{ path: file }], rawInput: { Path, Content: "x" } }).name)
+        .toBe("acp_agy_edit")
+    }
+  })
+
   it("keeps out-of-workspace and protected paths off zap's file tools", () => {
     const outside = join(root, "elsewhere.txt")
     expect(target("agy", { kind: "edit", title: "x", locations: [{ path: outside }], rawInput: { Content: "x" } }).name).toBe("acp_agy_edit")
     expect(target("agy", { kind: "edit", title: "x", locations: [{ path: join(cwd, ".git", "hooks", "pre-commit") }], rawInput: { Content: "x" } }).name).toBe("acp_agy_edit")
     expect(target("agy", { kind: "delete", title: "x", locations: [{ path: join(cwd, ".zapcode", "settings.json") }] }).name).toBe("acp_agy_delete")
     expect(target("agy", { kind: "read", title: "x", locations: [{ path: outside }] }).name).toBe("acp_agy_read")
+  })
+
+  it("denies a protected raw Path even when the edit also reports a workspace location", async () => {
+    const handlers = createAcpHostHandlers({ agentId: "agy", cwd, approve: async () => {
+      throw new Error("a protected edit cannot reach approval")
+    } })
+    const result = await handlers.requestPermission!({
+      sessionId: "s",
+      toolCall: { toolCallId: "t", kind: "edit", rawInput: { Path: join(cwd, ".git", "config"), Content: "x" },
+        locations: [{ path: join(cwd, "safe.txt") }] },
+      options: [{ kind: "allow_once", optionId: "yes", name: "Yes" }, { kind: "reject_once", optionId: "no", name: "No" }],
+    }, new AbortController().signal)
+    expect(result.outcome).toEqual({ outcome: "selected", optionId: "no" })
   })
 
   it("quotes argv commands instead of joining them", () => {

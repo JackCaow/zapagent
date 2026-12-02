@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import { agent } from "@agentclientprotocol/sdk"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { agyConversationSpec, createAgyPermissionProfile, isNativeAgy } from "../../src/agent/agy-acp.js"
 import { RemoteAgentManager } from "../../src/agent/remote-agent.js"
 import { formatPlan } from "../../src/agent/remote-turn.js"
 import { parseCommand } from "../../src/commands.js"
@@ -8,6 +12,53 @@ import type { AgentEvent } from "../../zapsdk/agent/events.js"
 import { fakeAgent, text } from "../../zapsdk/tests/acp-client/fake-agent.js"
 
 const spec = { id: "fake", command: "fake-agent" }
+
+describe("native Antigravity ACP permissions", () => {
+  const agy = { id: "agy", command: "agy", args: ["acp"], selfGoverned: true }
+
+  it("uses Zap policy with the acknowledged native modes", async () => {
+    const { app, log } = fakeAgent({ async script(turn) { await turn.update(text("ok")) } })
+    const manager = new RemoteAgentManager(() => inProcessTransport(app))
+    const options = { signal: new AbortController().signal, onEvent() {} }
+    try {
+      for (const mode of ["auto", "default", "plan"] as const) {
+        await manager.prompt(agyConversationSpec(agy, mode), "/w", "task", undefined, { ...options, permissionMode: mode })
+      }
+      expect(log.calls.map(call => call.method)).toEqual([
+        "session/new", "session/set_mode", "session/prompt", "session/prompt", "session/set_mode", "session/prompt",
+      ])
+      expect(manager.current?.session.currentModeId).toBe("plan")
+      expect(isNativeAgy(agy)).toBe(true)
+      expect(isNativeAgy({ ...agy, args: ["acp", "--dangerously-skip-permissions"] })).toBe(false)
+    } finally { await manager.reset() }
+  })
+
+  it("places Strict in disposable CLI settings while preserving saved permissions", () => {
+    const directory = mkdtempSync(join(tmpdir(), "zap-agy-permissions-"))
+    try {
+      const original = { toolPermission: "always-proceed", permissions: { deny: ["write_file(/keep)"] } }
+      const settingsPath = join(directory, "settings.json")
+      writeFileSync(settingsPath, JSON.stringify(original))
+      const profile = createAgyPermissionProfile(directory)
+      const profilePath = join(directory, profile.args[1]!)
+      expect(profile.args[0]).toBe("--cli_dir_name")
+      expect(JSON.parse(readFileSync(join(profilePath, "settings.json"), "utf8"))).toEqual({
+        ...original, toolPermission: "strict",
+      })
+      expect(JSON.parse(readFileSync(settingsPath, "utf8"))).toEqual(original)
+      profile.dispose()
+      expect(existsSync(profilePath)).toBe(false)
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  })
+
+  it("reports malformed settings without including their contents", () => {
+    const directory = mkdtempSync(join(tmpdir(), "zap-agy-malformed-"))
+    try {
+      writeFileSync(join(directory, "settings.json"), '{"toolPermission": INVALID_VALUE}')
+      expect(() => createAgyPermissionProfile(directory)).toThrow(/^Invalid Antigravity settings JSON$/)
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  })
+})
 
 describe("RemoteAgentManager (session mode)", () => {
   it("keeps one ACP session across turns and maps events at the root path", async () => {
