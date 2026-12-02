@@ -93,6 +93,7 @@ export async function runRemoteTurn(deps: RemoteTurnDeps, task: string, images?:
     }) : await remoteAgents.prompt(spec, deps.cwd,
       spec.id === "codex" ? `${nativeInstructions}\n\nUser request:\n${task}` : task, images, {
       signal: controller.signal,
+      permissionMode: deps.currentConfig.permissionMode,
       approve: deps.approve,
       preview: spec.id === "codex" ? deps.previewArtifact : undefined,
       shell: spec.id === "codex" ? deps.workspaceShell : undefined,

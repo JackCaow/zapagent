@@ -36,7 +36,7 @@ export function evaluateApprovalPolicy(manager: PermissionManager, name: string,
   const decided = decide(manager, name, args, options)
   // No session/project grant for an ACP agent's free-form request: a saved
   // rule could only be the bare tool name, which would allow every future one.
-  const decision = isAcpAgentRequest(name) ? { ...decided, allowScope: false } : decided
+  const decision = isAcpAgentRequest(name) && !options.context?.providerApproval ? { ...decided, allowScope: false } : decided
   if (decision.decision === "ask" && options.hostCommands !== undefined && options.mode === "bypassPermissions") {
     return { ...decision, decision: "deny", allowScope: false,
       reason: `Bypass blocked this action: ${decision.reason}. Review the scope in /permissions or switch modes.` }
@@ -100,6 +100,9 @@ function decide(manager: PermissionManager, name: string, args: Record<string, u
   }
   if (options.hostCommands !== undefined && options.mode === "default" && !facts.readOnly) {
     return result("ask", "Manual mode requires approval for this action")
+  }
+  if (options.context?.providerApproval) {
+    return result("ask", "the provider requires approval for this scope", "policy", !!options.context.providerApproval.selectSession)
   }
   if (facts.shellCommands === null) return result("ask", "shell adapter did not provide executable payloads; one-time review required")
   if (escape) {

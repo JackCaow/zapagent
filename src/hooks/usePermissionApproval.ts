@@ -171,7 +171,7 @@ export function usePermissionApproval(
           grant: (request, availableTools, reviewedRules) => {
             const expired = validate()
             if (expired) return expired
-            if (!scopeAllowed) return "This approval only supports its displayed choices"
+            if (!scopeAllowed || context?.providerApproval) return "This approval only supports its displayed choices"
             try {
               const rules = buildToolGrantRules(request, availableTools, context?.workspaceRoot ?? process.cwd(), reviewedRules)
               if (!permissionManager.grantCoversCall(rules, name, ar, context)) return "The selected authorization must cover this waiting call"
@@ -186,13 +186,19 @@ export function usePermissionApproval(
             if (validate()) return
             clear()
             // A stale or synthetic scope choice cannot extend a one-time prompt.
-            if (!scopeAllowed && choice !== "deny") choice = "once"
+            const providerApproval = context?.providerApproval
+            if ((!scopeAllowed || providerApproval && (choice === "forever" || !providerApproval.selectSession)) && choice !== "deny") choice = "once"
             try { appLogger.info("permission_user", { tool: name, choice }) } catch {}
             if (choice === "always") {
-              try {
-                permissionManager.addSessionRule(name, ar, context, !scopedShell)
-                addLog("system", `Permission: session allow added for ${getToolAlias(name)}`)
-              } catch (error) { addLog("error", `Could not save session tool authorization: ${String(error)}. Approved this command only.`) }
+              if (providerApproval) {
+                providerApproval.selectSession?.()
+                addLog("system", "Permission: allowed this provider request for the session")
+              } else {
+                try {
+                  permissionManager.addSessionRule(name, ar, context, !scopedShell)
+                  addLog("system", `Permission: session allow added for ${getToolAlias(name)}`)
+                } catch (error) { addLog("error", `Could not save session tool authorization: ${String(error)}. Approved this command only.`) }
+              }
             } else if (choice === "forever") {
               if (name === "bash") {
                 try { allowProjectCommands() }

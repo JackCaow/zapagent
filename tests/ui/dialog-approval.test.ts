@@ -19,6 +19,18 @@ describe("approvalChoiceForInput", () => {
     expect(approvalChoiceForInput("", { return: true }, 2)).toBe("forever")
   })
 
+  it("shows the provider's application scope and only its bounded choices", () => {
+    const output = renderToString(createElement(ApprovalBar, {
+      toolName: "acp_codex_execute",
+      args: { description: 'Allow Computer Use to use "Calculator"?' },
+      providerOwned: true, allowScope: true, onChoose: () => {},
+    }), { columns: 100 })
+    expect(output).toContain('Allow Computer Use to use "Calculator"?')
+    expect(output).toContain("2. Yes, for this session")
+    expect(output).toContain("3. No")
+    expect(output).not.toContain("this project")
+  })
+
   it("honors coalesced numeric shortcuts before raw return", () => {
     expect(approvalChoiceForInput("2\r", {}, 0)).toBe("always")
     expect(approvalChoiceForInput("4\r", {}, 0)).toBe("deny")

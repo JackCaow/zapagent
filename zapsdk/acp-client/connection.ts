@@ -87,6 +87,7 @@ export class AcpClientConnection {
 
   static async open(transport: AcpTransport, handlers: AcpClientHandlers, options: {
     clientName?: string; clientVersion?: string; signal?: AbortSignal; timeoutMs?: number;
+    clientMetadata?: Record<string, unknown>;
   } = {}): Promise<AcpClientConnection> {
     const self = new AcpClientConnection(transport);
     const app = client({ name: options.clientName ?? "zapcode" })
@@ -112,6 +113,7 @@ export class AcpClientConnection {
         clientCapabilities: {
           fs: { readTextFile: !!handlers.readTextFile, writeTextFile: !!handlers.writeTextFile },
           terminal: false,
+          ...(options.clientMetadata ? { _meta: options.clientMetadata } : {}),
         },
         clientInfo: { name: options.clientName ?? "zapcode", version: options.clientVersion ?? "0" },
       }), "initialize_failed", options);

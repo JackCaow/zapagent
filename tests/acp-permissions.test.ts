@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { evaluateApprovalPolicy } from "../src/permission-policy.js"
-import { inferPattern, PermissionManager, ruleMatchesTool } from "../src/permissions.js"
+import { formatToolCall } from "../src/ui/transcript-format.js"
+import { getProjectSettingsPath, inferPattern, PermissionManager, ruleMatchesTool, savePermissionSettings } from "../src/permissions.js"
 import { approvalFacts } from "../src/approval-facts.js"
 import { acpAgentTool } from "../zapsdk/builtin-tools/acp-agent.js"
 import { AcpWorkspace, createAcpHostHandlers, permissionTarget } from "../zapsdk/acp-client/host-handlers.js"
@@ -143,6 +144,60 @@ describe("ACP agent permission requests", () => {
     expect(ruleMatchesTool({ pattern: "acp_agy_edit", type: "allow" }, "acp_agy_edit", { title: "x" })).toBe(false)
     expect(ruleMatchesTool({ pattern: "acp_agy_edit", type: "deny" }, "acp_agy_edit", { title: "x" })).toBe(true)
     expect(evaluateApprovalPolicy(manager, "acp_agy_edit", { title: "x" }, { cwd, mode: "acceptEdits" }).decision).toBe("ask")
+  })
+
+  it("applies host restrictions before asking the provider to authorize an application", () => {
+    const manager = new PermissionManager(cwd)
+    const approval = {
+      ...request({ kind: "execute" }),
+      _meta: { is_mcp_tool_approval: true, jetbrains: { air: { permission: { version: 1, description: "Allow the Calculator application?" } } } },
+    }
+    const target = permissionTarget("codex", approval, new AcpWorkspace(cwd), () => {})
+    const decide = (mode: "acceptEdits" | "default" | "plan" = "acceptEdits") =>
+      evaluateApprovalPolicy(manager, target.name, target.args, { cwd, mode, hostCommands: "untrusted", context: target.context })
+
+    expect(target.args.description).toBe("Allow the Calculator application?")
+    expect(decide()).toMatchObject({ decision: "ask", allowScope: true, tier: "R2" })
+    expect(decide("default")).toMatchObject({ decision: "ask", allowScope: false })
+    expect(decide("plan").decision).toBe("deny")
+    savePermissionSettings(getProjectSettingsPath(cwd), { rules: [{ pattern: target.name, type: "allow" }] })
+    expect(decide().decision).toBe("ask")
+    savePermissionSettings(getProjectSettingsPath(cwd), { rules: [{ pattern: target.name, type: "deny" }] })
+    expect(decide().decision).toBe("deny")
+  })
+
+  it("presents the provider's standalone approval and keeps declines specific to the request", () => {
+    const workspace = new AcpWorkspace(cwd)
+    const manager = new PermissionManager(cwd)
+    const standalone = (app: string) => permissionTarget("codex", {
+      ...request({ kind: "execute", title: "MCP tool call approval",
+        rawInput: { serverName: "desktop", description: `Allow Computer Use to use "${app}"?`, schema: { type: "object", properties: {} } },
+      }),
+      _meta: { is_mcp_tool_approval: true },
+    }, workspace)
+    const decide = ({ name, args, context }: ReturnType<typeof permissionTarget>) =>
+      evaluateApprovalPolicy(manager, name, args, { cwd, mode: "acceptEdits", context })
+
+    const calculator = standalone("Calculator")
+    const editor = standalone("TextEdit")
+    expect(formatToolCall(calculator.name, calculator.args)).toContain('Allow Computer Use to use "Calculator"?')
+    expect(decide(calculator)).toMatchObject({ decision: "ask", allowScope: false })
+    manager.recordDenial(calculator.name, calculator.args, calculator.context)
+    expect(decide(calculator).decision).toBe("deny")
+    expect(decide(editor).decision).toBe("ask")
+  })
+
+  it("uses existing Auto rules for a concrete workspace edit and never projects MCP claims onto file tools", () => {
+    const workspace = new AcpWorkspace(cwd)
+    const manager = new PermissionManager(cwd)
+    const permission = (path: string) => request({ kind: "edit", content: [{ type: "diff", path, oldText: "a", newText: "b" }] }) as never
+    const decide = ({ name, args, context }: ReturnType<typeof permissionTarget>) =>
+      evaluateApprovalPolicy(manager, name, args, { cwd, mode: "acceptEdits", context }).decision
+
+    expect(decide(permissionTarget("codex", permission(join(cwd, "file.txt")), workspace))).toBe("allow")
+    expect(decide(permissionTarget("codex", permission(join(root, "file.txt")), workspace))).toBe("ask")
+    const claimed = { ...(permission(join(cwd, "file.txt")) as object), _meta: { is_mcp_tool_approval: true } }
+    expect(decide(permissionTarget("codex", claimed as never, workspace))).toBe("ask")
   })
 })
 

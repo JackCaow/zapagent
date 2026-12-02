@@ -271,6 +271,9 @@ export function App() {
     const previous = configRef.current
     const agentChanged = conversationAgentId(previous) !== conversationAgentId(next)
     if (agentChanged) void remoteAgents.reset()
+    else if (next.permissionMode !== previous.permissionMode || next.allowUnsandboxedCommands === false && previous.allowUnsandboxedCommands !== false) {
+      void remoteAgents.resetProviderApprovals()
+    }
     if (agentChanged || next.permissionMode !== previous.permissionMode) access.clearTaskContinuations()
     configRef.current = next
     setConfig(next)
@@ -874,12 +877,13 @@ export function App() {
   }, [handleSubmit])
 
   const returnToReadOnly = useCallback(async (session?: string) => {
+    const resetRemoteAgent = remoteAgents.reset()
     updateConfig({ ...configRef.current, permissionMode: "plan" })
     abortRef.current?.abort()
     const owned = taskStore.list({ running: true })
       .filter(task => task.sessionId && (session === undefined || task.sessionId === session))
       .map(task => task.taskId)
-    await Promise.all([remoteAgents.reset(), taskStore.settle(owned)])
+    await Promise.all([resetRemoteAgent, taskStore.settle(owned)])
     if (owned.some(id => taskStore.get(id)?.exitedAt === undefined)) {
       addLog("error", "Could not confirm that every revoked background task stopped.")
     }
@@ -1194,6 +1198,7 @@ export function App() {
           args={pendingApproval.args}
           onChoose={pendingApproval.resolve}
           allowScope={pendingApproval.allowScope}
+          providerOwned={!!pendingApproval.context?.providerApproval}
           repeats={pendingApproval.repeats}
           onGrant={pendingApproval.grant}
           availableTools={agentRef.current.registry.definitions().filter(tool => tool.permission === "confirm").map(tool => tool.name)}
