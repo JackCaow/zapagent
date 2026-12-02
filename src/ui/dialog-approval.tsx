@@ -54,6 +54,7 @@ interface Props {
   requester?: string
   workspaceRoot?: string
   scopedShell?: boolean
+  providerOwned?: boolean
   onGrant?: (request: ToolGrantRequest, availableTools: string[], reviewedRules?: readonly PermissionRule[]) => string | void
 }
 
@@ -62,7 +63,7 @@ interface Option {
   label: string
 }
 
-export function ApprovalBar({ toolName, args, onChoose, rulePreview, allowScope = true, repeats = 0, availableTools = [], cwd, workspaceRoot, requester, onGrant, scopedShell }: Props) {
+export function ApprovalBar({ toolName, args, onChoose, rulePreview, allowScope = true, repeats = 0, availableTools = [], cwd, workspaceRoot, requester, onGrant, scopedShell, providerOwned }: Props) {
   const c = useColors()
   useHideNativeCursor()
   // Three accept tiers ("once" / session-scoped "always" / persistent
@@ -76,10 +77,15 @@ export function ApprovalBar({ toolName, args, onChoose, rulePreview, allowScope 
     ? rulePreview === toolName ? `${getToolAlias(toolName)} (entire tool)` : `${rulePreview}`
     : `${getToolAlias(toolName)} commands`)
   const request = toolName === REQUEST_CAPABILITIES_TOOL
-  const canCustomize = allowScope && !request && toolName !== "bash" && toolName !== "delegate_agent" && toolName !== "acp_agent" && availableTools.includes(toolName) && !!onGrant
+  const canCustomize = allowScope && !providerOwned && !request && toolName !== "bash" && toolName !== "delegate_agent" && toolName !== "acp_agent" && availableTools.includes(toolName) && !!onGrant
   const directory = canCustomize ? suggestToolGrantDirectory(toolName, args, cwd) : undefined
   // A capability request is only worth something when it is remembered.
-  const options: Option[] = request && allowScope ? [
+  const options: Option[] = providerOwned && allowScope ? [
+        { value: "once", label: "Yes, this once" },
+        { value: "always", label: "Yes, for this session" },
+        { value: "deny", label: "No" },
+      ]
+    : request && allowScope ? [
         { value: "always",  label: `Yes, allow ${scopeText} for this session` },
         { value: "forever", label: `Yes, allow ${scopeText} for this project` },
         { value: "deny",    label: "No" },
@@ -124,7 +130,7 @@ export function ApprovalBar({ toolName, args, onChoose, rulePreview, allowScope 
 
   return (
     <Box flexDirection="column" paddingX={1} marginTop={1}>
-      <Text color={c.text.primary}>{formatToolCall(toolName, args)}</Text>
+      <Text color={c.text.primary}>{providerOwned && typeof args.description === "string" ? args.description : formatToolCall(toolName, args)}</Text>
       {toolName === "bash" && ([ ["read_paths", "Additional read access"], ["write_paths", "Additional write access"],
         ["network_destinations", "Network destinations"] ] as const).map(([field, label]) =>
         Array.isArray(args[field]) && args[field].length > 0
@@ -145,7 +151,7 @@ export function ApprovalBar({ toolName, args, onChoose, rulePreview, allowScope 
           )
         })}
       </Box>
-      {allowScope && !request && repeats >= 2 && <Text color={c.text.muted}>{`Approved ${repeats} times this session; 2 stops asking for the rest of it`}</Text>}
+      {allowScope && !providerOwned && !request && repeats >= 2 && <Text color={c.text.muted}>{`Approved ${repeats} times this session; 2 stops asking for the rest of it`}</Text>}
       {canCustomize && <Text color={c.text.muted}>g customize scope / select tools</Text>}
       {directory && <Text color={c.text.muted}>d authorize folder / select tools: {directory}</Text>}
     </Box>

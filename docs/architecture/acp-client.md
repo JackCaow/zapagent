@@ -95,15 +95,20 @@ unchanged (`zapsdk/acp-client/host-handlers.ts`):
 | `fs/write_text_file` inside the workspace | `write_file {path, content}` | Checkpoint (`createEditTracker`) runs **before** the write, so `/rewind` covers it. |
 | `fs/write_text_file` outside the workspace | `acp_<agent>_edit` | One-time prompt; never auto-allowed by acceptEdits. `.git` / `.zapcode` writes are refused outright. |
 | permission, kind `execute` with a command (`command`, or agy's `CommandLine`; argv is shell-quoted) | `bash {command}` with explicit facts | Dangerous-command and command rules apply; the sandboxed-command auto-allow does not (`workspaceShell: false`), because the agent runs it outside zap's sandbox. |
+| MCP provider approval | `acp_<agent>_execute` | Show the provider's approval description. When the provider describes the scope and offers a session-specific option, an explicit user choice returns that option to the provider. |
 | permission, kind `edit`, one file, content known (diff `newText`, or `Content`/`content`) | `write_file {path, content}` | Edit preview, acceptEdits and workspace scope apply (agy and codex both qualify). |
 | permission, kind `delete` / `read`, one file | `delete_file` / `read_file {path}` | |
 | permission, edit/delete/read on an out-of-workspace or protected path, or anything else | `acp_<agent>_<kind> {title, paths, input}` | One-time only: no session/project scope (`inferPattern` → null) and bare allow rules never match. Treated as a write unless kind is read/search/think, so plan mode refuses it. |
 
 When the turn is cancelled, pending permission requests are answered
 `cancelled` (ACP requirement) and the zap approval prompt is dismissed.
-
-Zap only ever selects `allow_once`/`reject_once`: an "always" grant lives in
-zap's rules, never inside the external agent. `terminal/*` is not advertised
+Zap's tool grants apply to Zap's tools and workspace operations. The
+provider's approval can cover a narrower effect inside the tool call, such as
+operating one application. The provider owns that permission. Zap does not
+save a tool grant for it, and it never forwards the provider's permanent option.
+Codex ACP 2.13 supplies the permission description for correlated requests via
+the AIR metadata extension. Legacy requests without a description offer
+one-time approval. `terminal/*` is not advertised
 yet (`clientCapabilities.terminal: false`); agents fall back to their own
 execution and ask permission first.
 

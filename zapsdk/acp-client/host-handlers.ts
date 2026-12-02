@@ -90,7 +90,7 @@ export function createAcpHostHandlers(policy: AcpHostPolicy): AcpHostHandlers {
     written,
     decisions,
 
-    async requestPermission(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+    async requestPermission(request, signal): Promise<RequestPermissionResponse> {
       const tool = request.toolCall;
       const title = tool.title ?? "tool call";
       // ACP: once the client cancels the turn, pending permission requests
@@ -101,12 +101,17 @@ export function createAcpHostHandlers(policy: AcpHostPolicy): AcpHostHandlers {
       const mutation = tool.kind === "edit" || tool.kind === "delete" || tool.kind === "move";
       const paths = mutation ? [...diffs, ...(tool.locations ?? []).map(location => location.path)] : diffs;
       const allowOnce = request.options.find(option => option.kind === "allow_once");
+      const nativeDescription = request._meta?.is_mcp_tool_approval === true ? providerDescription(request) : undefined;
+      const allowSession = nativeDescription && request.options.find(option =>
+        option.optionId === "allow_session" && option.kind === "allow_always");
+      let sessionSelected = false;
       const response = allowOnce && !paths.some(path => workspace.protectsWrite(path))
-        ? await approve(permissionTarget(policy.agentId, request, workspace), live) : false;
+        ? await approve(permissionTarget(policy.agentId, request, workspace,
+          allowSession ? () => { sessionSelected = true; } : undefined), live) : false;
       if (live.aborted) return { outcome: { outcome: "cancelled" } };
-      // Native agents must never save an approval or refusal on Zap's behalf.
-      const option = response === true ? allowOnce : request.options.find(option => option.kind === "reject_once");
-      decisions.push({ title, kind: tool.kind ?? undefined, allowed: option?.kind === "allow_once" });
+      const option = response === true ? (sessionSelected && allowSession ? allowSession : allowOnce)
+        : request.options.find(option => option.kind === "reject_once");
+      decisions.push({ title: nativeDescription ?? title, kind: tool.kind ?? undefined, allowed: response === true && !!option });
       return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : { outcome: { outcome: "cancelled" } };
     },
 
@@ -172,11 +177,34 @@ export interface ApprovalTarget {
  * - a single in-workspace, unprotected file write with known content →
  *   `write_file` (edit preview, acceptEdits, workspace scope);
  * - a single in-workspace delete/read → `delete_file` / `read_file`.
+ * A provider approval may authorize an application accessed inside a call,
+ * so the outer MCP tool's identity does not establish the consent scope.
  * Anything else is `acp_<agent>_<kind>`: approved once at a time, read-only
  * only for read/search/think, so plan mode refuses the rest. */
-export function permissionTarget(agentId: string, request: RequestPermissionRequest, workspace: AcpWorkspace): ApprovalTarget {
+export function permissionTarget(
+  agentId: string,
+  request: RequestPermissionRequest,
+  workspace: AcpWorkspace,
+  selectSession?: () => void,
+): ApprovalTarget {
   const tool = request.toolCall;
   const input = tool.rawInput && typeof tool.rawInput === "object" ? tool.rawInput as Record<string, unknown> : {};
+  if (request._meta?.is_mcp_tool_approval === true) {
+    const description = providerDescription(request);
+    return {
+      name: `acp_${sanitize(agentId)}_execute`,
+      args: {
+        title: tool.title ?? "MCP tool call",
+        ...(description ? { description } : {}),
+        ...(tool.rawInput !== undefined ? { input: tool.rawInput } : {}),
+        ...(!description && tool.rawInput == null ? { callId: tool.toolCallId } : {}),
+      },
+      context: {
+        cwd: workspace.root, workspaceRoot: workspace.root, shell: { syntax: "unknown", filesystem: "host" },
+        providerApproval: { selectSession },
+      },
+    };
+  }
   // codex-acp: `command` (string or argv); agy: `CommandLine`.
   const raw = input.command ?? input.CommandLine;
   const command = typeof raw === "string" ? raw
@@ -222,6 +250,14 @@ export function permissionTarget(agentId: string, request: RequestPermissionRequ
       ...(tool.rawInput !== undefined ? { input: tool.rawInput } : {}),
     },
   };
+}
+
+function providerDescription(request: RequestPermissionRequest): string | undefined {
+  const metadata = request._meta?.jetbrains as { air?: { permission?: { version?: unknown; description?: unknown } } } | undefined;
+  const permission = metadata?.air?.permission;
+  const input = request.toolCall.rawInput as { description?: unknown } | undefined;
+  const description = permission?.version === 1 ? permission.description ?? input?.description : input?.description;
+  if (typeof description === "string") return description.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim() || undefined;
 }
 
 /** POSIX-quote one argv element unless it is plainly safe. */

@@ -49,6 +49,8 @@ export interface ApprovalContext {
   readonly workspaceRoot: string;
   readonly shell: Readonly<ShellExecutionEnvironment>;
   readonly authorization?: Readonly<ToolApprovalFacts>;
+  /** The provider owns this scope. Only an explicit UI choice can select its session option. */
+  readonly providerApproval?: Readonly<{ selectSession?: () => void }>;
 }
 export type ApprovalCallback = ((
   toolName: string,

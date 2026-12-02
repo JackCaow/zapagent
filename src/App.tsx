@@ -1194,6 +1194,7 @@ export function App() {
           args={pendingApproval.args}
           onChoose={pendingApproval.resolve}
           allowScope={pendingApproval.allowScope}
+          providerOwned={!!pendingApproval.context?.providerApproval}
           repeats={pendingApproval.repeats}
           onGrant={pendingApproval.grant}
           availableTools={agentRef.current.registry.definitions().filter(tool => tool.permission === "confirm").map(tool => tool.name)}

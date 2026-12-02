@@ -64,7 +64,12 @@ export class AcpAgentSession {
     const { spec, signal } = options;
     const setup = { signal, timeoutMs: options.setupTimeoutMs ?? 60_000 };
     const connection = await AcpClientConnection.open(options.transport, options.handlers,
-      { clientVersion: options.clientVersion, ...setup });
+      {
+        clientVersion: options.clientVersion,
+        // Codex ACP v1 supplies its original permission message in the AIR extension.
+        clientMetadata: spec.id === "codex" ? { jetbrains: { air: { version: 1 } } } : undefined,
+        ...setup,
+      });
     try {
       let session: AcpAgentSession;
       if (options.sessionId) {

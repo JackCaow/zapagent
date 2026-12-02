@@ -125,6 +125,45 @@ describe("RemoteAgentManager (session mode)", () => {
     expect(result.report).toBe("n")
     await manager.reset()
   })
+  it("forwards only the explicitly selected provider session option", async () => {
+    const { app, log } = fakeAgent({ async script(turn) {
+      const choices = []
+      for (const [id, version, description] of [
+        ["first", 1, "Allow Calculator?"], ["second", 1, "Allow TextEdit?"], ["legacy", 0, undefined],
+      ] as const) {
+        const response = await turn.client.request("session/request_permission", {
+          sessionId: turn.sessionId,
+          _meta: { is_mcp_tool_approval: true, jetbrains: { air: { permission: { version, description } } } },
+          toolCall: { toolCallId: id, kind: "execute", status: "pending" },
+          options: [
+            { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+            { optionId: "allow_session", name: "Allow for this session", kind: "allow_always" },
+            { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+            { optionId: "cancel", name: "Cancel", kind: "reject_once" },
+          ],
+        }) as { outcome: { optionId?: string } }
+        choices.push(response.outcome.optionId)
+      }
+      await turn.update(text(choices.join(",")))
+    } })
+    const manager = new RemoteAgentManager(() => inProcessTransport(app))
+    const asked: unknown[] = []
+    try {
+      const result = await manager.prompt({ ...spec, id: "codex" }, "/w", "operate the window", undefined, {
+        signal: new AbortController().signal, onEvent() {},
+        approve: async (name, args, _signal, context) => {
+          expect(name).toBe("acp_codex_execute")
+          asked.push(args.description)
+          if (args.description === "Allow TextEdit?") return false
+          context?.providerApproval?.selectSession?.()
+          return true
+        },
+      })
+      expect(log.initialize[0]?.clientCapabilities).toMatchObject({ _meta: { jetbrains: { air: { version: 1 } } } })
+      expect(asked).toEqual(["Allow Calculator?", "Allow TextEdit?", undefined])
+      expect(result.report).toBe("allow_session,cancel,allow_once")
+    } finally { await manager.reset() }
+  })
 })
 
 describe("RemoteAgentManager lifecycle", () => {
