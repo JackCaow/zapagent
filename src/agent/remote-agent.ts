@@ -10,6 +10,7 @@ import { createLocalProcessBroker } from "../../zapsdk/execution/process.js"
 import type { ApprovalCallback, ApprovalContext } from "../../zapsdk/tools/executor.js"
 import { VERSION } from "../version.js"
 import { createNativeWorkspace, type NativePreview, type NativeShell } from "./native-workspace.js"
+import type { PermissionMode } from "../config.js"
 
 /** Host hooks shared across the native session. Approval is per turn. */
 export interface RemoteAgentHost {
@@ -24,6 +25,7 @@ interface LiveSession {
   spec: AcpAgentSpec
   session: AcpAgentSession
   handlers: AcpHostHandlers
+  permissionMode?: PermissionMode
   preview?: ReturnType<typeof createNativeWorkspace>
 }
 
@@ -52,6 +54,7 @@ export class RemoteAgentManager {
 
   async prompt(spec: AcpAgentSpec, cwd: string, text: string, images: ImageContent[] | undefined, options: {
     signal: AbortSignal
+    permissionMode?: PermissionMode
     preview?: NativePreview
     shell?: NativeShell
     approve?: ApprovalCallback
@@ -71,7 +74,9 @@ export class RemoteAgentManager {
     let sent = false
     try {
       options.signal.throwIfAborted()
+      if (this.live && this.live.permissionMode !== options.permissionMode) await this.resetProviderApprovals()
       live = await this.ensure(spec, cwd, options.signal, options.onStarted, !!options.preview, options.shell)
+      live.permissionMode = options.permissionMode
       const content: ContentBlock[] = [{ type: "text", text }]
       if (images?.length) {
         if (!live.session.supportsImages) throw new Error(`${spec.id} does not accept images`)
@@ -112,6 +117,11 @@ export class RemoteAgentManager {
     this.live = undefined
     live?.preview?.close()
     await live?.session.close().catch(() => {})
+  }
+
+  /** A provider session grant cannot follow a change in Zap's permission policy. */
+  async resetProviderApprovals(): Promise<void> {
+    if (this.live?.handlers.providerSessionSelected) await this.reset()
   }
 
   /** Last resort at process exit: no event loop is left for a graceful close. */

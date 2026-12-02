@@ -148,9 +148,11 @@ describe("RemoteAgentManager (session mode)", () => {
     } })
     const manager = new RemoteAgentManager(() => inProcessTransport(app))
     const asked: unknown[] = []
+    const codex = { ...spec, id: "codex" }
+    const options = { signal: new AbortController().signal, onEvent() {} }
     try {
-      const result = await manager.prompt({ ...spec, id: "codex" }, "/w", "operate the window", undefined, {
-        signal: new AbortController().signal, onEvent() {},
+      const result = await manager.prompt(codex, "/w", "operate the window", undefined, {
+        ...options, permissionMode: "acceptEdits",
         approve: async (name, args, _signal, context) => {
           expect(name).toBe("acp_codex_execute")
           asked.push(args.description)
@@ -162,6 +164,18 @@ describe("RemoteAgentManager (session mode)", () => {
       expect(log.initialize[0]?.clientCapabilities).toMatchObject({ _meta: { jetbrains: { air: { version: 1 } } } })
       expect(asked).toEqual(["Allow Calculator?", "Allow TextEdit?", undefined])
       expect(result.report).toBe("allow_session,cancel,allow_once")
+
+      const unchanged = await manager.prompt(codex, "/w", "continue", undefined, {
+        ...options, permissionMode: "acceptEdits", approve: async () => false,
+      })
+      expect(unchanged.session).toBe(result.session)
+      const restricted = await manager.prompt(codex, "/w", "manual mode", undefined, {
+        ...options, permissionMode: "default", approve: async () => false,
+      })
+      expect(restricted.session.sessionId).not.toBe(result.session.sessionId)
+      expect(restricted.report).toBe("cancel,cancel,cancel")
+      await manager.resetProviderApprovals()
+      expect(manager.current?.session).toBe(restricted.session)
     } finally { await manager.reset() }
   })
 })

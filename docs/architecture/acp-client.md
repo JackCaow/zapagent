@@ -106,6 +106,8 @@ Zap's tool grants apply to Zap's tools and workspace operations. The
 provider's approval can cover a narrower effect inside the tool call, such as
 operating one application. The provider owns that permission. Zap does not
 save a tool grant for it, and it never forwards the provider's permanent option.
+When Zap's permission mode changes, it closes any remote session that holds
+one of these approvals before running under the new policy.
 Codex ACP 2.13 supplies the permission description for correlated requests via
 the AIR metadata extension. Legacy requests without a description offer
 one-time approval. `terminal/*` is not advertised

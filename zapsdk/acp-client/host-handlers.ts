@@ -23,6 +23,8 @@ export interface AcpHostHandlers extends AcpClientHandlers {
   readonly written: Set<string>;
   /** Permission requests answered, for the tool report. */
   readonly decisions: Array<{ title: string; kind?: string; allowed: boolean }>;
+  /** A session option was selected, so discarding the provider session revokes it. */
+  readonly providerSessionSelected: boolean;
 }
 
 const READ_MAX_BYTES = 10 * 1024 * 1024;
@@ -71,6 +73,7 @@ function within(path: string, root: string): boolean {
 export function createAcpHostHandlers(policy: AcpHostPolicy): AcpHostHandlers {
   const written = new Set<string>();
   const decisions: AcpHostHandlers["decisions"] = [];
+  let providerSessionSelected = false;
   const workspace = new AcpWorkspace(policy.cwd);
   const agent = sanitize(policy.agentId);
   const signalFor = (request: AbortSignal) => {
@@ -89,6 +92,7 @@ export function createAcpHostHandlers(policy: AcpHostPolicy): AcpHostHandlers {
   return {
     written,
     decisions,
+    get providerSessionSelected() { return providerSessionSelected; },
 
     async requestPermission(request, signal): Promise<RequestPermissionResponse> {
       const tool = request.toolCall;
@@ -107,7 +111,11 @@ export function createAcpHostHandlers(policy: AcpHostPolicy): AcpHostHandlers {
       let sessionSelected = false;
       const response = allowOnce && !paths.some(path => workspace.protectsWrite(path))
         ? await approve(permissionTarget(policy.agentId, request, workspace,
-          allowSession ? () => { sessionSelected = true; } : undefined), live) : false;
+          allowSession ? () => {
+            if (live.aborted) return;
+            sessionSelected = true;
+            providerSessionSelected = true;
+          } : undefined), live) : false;
       if (live.aborted) return { outcome: { outcome: "cancelled" } };
       const option = response === true ? (sessionSelected && allowSession ? allowSession : allowOnce)
         : request.options.find(option => option.kind === "reject_once");
