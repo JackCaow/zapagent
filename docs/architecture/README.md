@@ -52,6 +52,7 @@
 | 62 | [权限打断治理：风险分级与能力授权](62-permission-friction.md) | P0–P3 已实现：度量（category/tier）、工作区编辑授权、Shell 中性子命令、临时目录清理、task_stop、`Capability(...)` 能力规则、Shell 声明网络目标代替沙箱逃逸；P4 已实现非阻塞审批、本轮拒绝记忆、重复批准提示、`request_capabilities`、预设档位与项目记忆免审批 |
 | 64–66 | [交互权限模式调研](64-permission-mode-research.md) · [PRD](65-permission-mode-prd.md) · [实施与验收](66-permission-mode-tasks.md) | v1.14.39 现场证据、三档权限、原生适配和发布验收 |
 | 67 | [消息队列与运行中调整 PRD](67-message-queue-steering-prd.md) | 排队、Steer 与停止的交互约定，原生能力、投递恢复和验收清单 |
+| 68 | [Codex ACP 会话执行复盘](68-acp-agent-workflow-review.md) | 磁盘排查案例、命令回执与审批、后台任务接入、分阶段优化和验收 |
 
 ## 怎么读
 
