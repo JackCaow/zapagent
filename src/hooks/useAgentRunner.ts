@@ -3,6 +3,7 @@ import { claudeStartupCachePath, resolveClaudeStartupModel } from "../agent/clau
 import { codexStartupCachePath, resolveCodexStartupModel } from "../agent/codex-model.js"
 import { readStartupModel, writeStartupModel, type ExternalModelIdentity } from "../agent/startup-model-cache.js"
 import { agentInstallHint, codexConversationSpec, nativeCommand } from "../agent/official-agents.js"
+import { agyConversationSpec, isNativeAgy } from "../agent/agy-acp.js"
 import { goalTurnMeter, type GoalTurnInput } from "../goal-turn.js"
 import { RetryProvider } from "../../zapsdk/core/retry.js"
 import type { AgentOutcomeV1 } from "../../zapsdk/runtime/outcome.js"
@@ -646,7 +647,9 @@ export function useAgentRunner({
           remoteSpec = await codexConversationSpec(turnConfig, acpAgents.find(agent => agent.id === "codex"))
         } else {
           remoteSpec = acpAgents.find(agent => agent.id === agentId)
-          if (remoteSpec?.selfGoverned && (turnConfig.permissionMode === "plan" || turnConfig.permissionMode === "default")) {
+          if (remoteSpec && isNativeAgy(remoteSpec)) {
+            remoteSpec = agyConversationSpec(remoteSpec, turnConfig.permissionMode)
+          } else if (remoteSpec?.selfGoverned && (turnConfig.permissionMode === "plan" || turnConfig.permissionMode === "default")) {
             throw new Error(`${agentId} handles its own approvals. Choose Zap, Codex or Claude Code to use Manual or read-only access.`)
           }
         }

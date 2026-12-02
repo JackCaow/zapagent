@@ -89,6 +89,8 @@ describe("ACP agent permission requests", () => {
       .toEqual({ name: "delete_file", args: { path: file } })
     expect(target("agy", { kind: "read", title: "read", locations: [{ path: file }] }))
       .toEqual({ name: "read_file", args: { path: file } })
+    expect(target("agy", { kind: "read", rawInput: { Path: file } }))
+      .toEqual({ name: "read_file", args: { path: file } })
     expect(target("agy", { kind: "edit", title: "Edit two", locations: [{ path: file }, { path: join(cwd, "b.txt") }] }).name)
       .toBe("acp_agy_edit")
   })
@@ -99,6 +101,19 @@ describe("ACP agent permission requests", () => {
     expect(target("agy", { kind: "edit", title: "x", locations: [{ path: join(cwd, ".git", "hooks", "pre-commit") }], rawInput: { Content: "x" } }).name).toBe("acp_agy_edit")
     expect(target("agy", { kind: "delete", title: "x", locations: [{ path: join(cwd, ".zapcode", "settings.json") }] }).name).toBe("acp_agy_delete")
     expect(target("agy", { kind: "read", title: "x", locations: [{ path: outside }] }).name).toBe("acp_agy_read")
+  })
+
+  it("denies a protected raw Path even when the edit also reports a workspace location", async () => {
+    const handlers = createAcpHostHandlers({ agentId: "agy", cwd, approve: async () => {
+      throw new Error("a protected edit cannot reach approval")
+    } })
+    const result = await handlers.requestPermission!({
+      sessionId: "s",
+      toolCall: { toolCallId: "t", kind: "edit", rawInput: { Path: join(cwd, ".git", "config"), Content: "x" },
+        locations: [{ path: join(cwd, "safe.txt") }] },
+      options: [{ kind: "allow_once", optionId: "yes", name: "Yes" }, { kind: "reject_once", optionId: "no", name: "No" }],
+    }, new AbortController().signal)
+    expect(result.outcome).toEqual({ outcome: "selected", optionId: "no" })
   })
 
   it("quotes argv commands instead of joining them", () => {
