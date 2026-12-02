@@ -101,7 +101,10 @@ export function createAcpHostHandlers(policy: AcpHostPolicy): AcpHostHandlers {
       // must be answered "cancelled", not rejected.
       const live = signalFor(signal);
       if (live.aborted) return { outcome: { outcome: "cancelled" } };
-      const paths = permissionPaths(tool, tool.kind === "edit" || tool.kind === "delete" || tool.kind === "move");
+      const mutation = tool.kind === "edit" || tool.kind === "delete" || tool.kind === "move";
+      const paths = permissionPaths(tool, mutation);
+      const rawPath = mutation ? rawFilePath(tool) : undefined;
+      if (rawPath) paths.push(rawPath);
       const allowOnce = request.options.find(option => option.kind === "allow_once");
       const nativeDescription = request._meta?.is_mcp_tool_approval === true ? providerDescription(request) : undefined;
       const allowSession = nativeDescription && request.options.find(option =>
@@ -233,7 +236,11 @@ export function permissionTarget(
   }
 
   const paths = [...new Set(permissionPaths(tool, true).filter(path => isAbsolute(path)).map(path => workspace.resolve(path)))];
-  const only = paths.length === 1 ? paths[0]! : undefined;
+  const rawPath = rawFilePath(tool);
+  // A provider-specific argument can contradict the declared target. Only the
+  // ACP locations and diffs establish the scope for normal Zap file rules.
+  const only = paths.length === 1 && (!rawPath || (isAbsolute(rawPath) && workspace.resolve(rawPath) === paths[0]))
+    ? paths[0] : undefined;
   if (only && workspace.contains(only)) {
     const writable = !workspace.isProtected(only);
     if (tool.kind === "edit" && writable) {
@@ -257,11 +264,13 @@ export function permissionTarget(
 
 function permissionPaths(tool: RequestPermissionRequest["toolCall"], includeLocations: boolean): string[] {
   const diffs = (tool.content ?? []).flatMap(item => item.type === "diff" ? [item.path] : []);
-  if (!includeLocations) return diffs;
+  return includeLocations ? [...diffs, ...(tool.locations ?? []).map(location => location.path)] : diffs;
+}
+
+function rawFilePath(tool: RequestPermissionRequest["toolCall"]): string | undefined {
   const rawPath = (tool.rawInput as { Path?: unknown } | undefined)?.Path;
   const fileTool = tool.kind === "read" || tool.kind === "edit" || tool.kind === "delete" || tool.kind === "move";
-  return [...diffs, ...(tool.locations ?? []).map(location => location.path),
-    ...(fileTool && typeof rawPath === "string" && rawPath ? [rawPath] : [])];
+  return fileTool && typeof rawPath === "string" && rawPath ? rawPath : undefined;
 }
 
 function providerDescription(request: RequestPermissionRequest): string | undefined {

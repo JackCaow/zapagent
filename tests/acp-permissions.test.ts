@@ -89,10 +89,18 @@ describe("ACP agent permission requests", () => {
       .toEqual({ name: "delete_file", args: { path: file } })
     expect(target("agy", { kind: "read", title: "read", locations: [{ path: file }] }))
       .toEqual({ name: "read_file", args: { path: file } })
-    expect(target("agy", { kind: "read", rawInput: { Path: file } }))
-      .toEqual({ name: "read_file", args: { path: file } })
     expect(target("agy", { kind: "edit", title: "Edit two", locations: [{ path: file }, { path: join(cwd, "b.txt") }] }).name)
       .toBe("acp_agy_edit")
+  })
+
+  it("does not use opaque or conflicting provider inputs to grant normal file access", () => {
+    const file = join(cwd, "a.txt")
+    expect(target("agy", { kind: "read", rawInput: { Path: file } }).name).toBe("acp_agy_read")
+    expect(target("other", { kind: "edit", rawInput: { Path: file, Content: "x" } }).name).toBe("acp_other_edit")
+    for (const Path of ["elsewhere.txt", join(root, "elsewhere.txt")]) {
+      expect(target("agy", { kind: "edit", locations: [{ path: file }], rawInput: { Path, Content: "x" } }).name)
+        .toBe("acp_agy_edit")
+    }
   })
 
   it("keeps out-of-workspace and protected paths off zap's file tools", () => {

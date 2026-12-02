@@ -25,6 +25,7 @@ export function createAgyPermissionProfile(appDataDir = join(homedir(), ".gemini
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("Invalid Antigravity settings")
     settings = saved as Record<string, unknown>
   } catch (error) {
+    if (error instanceof SyntaxError) throw new Error("Invalid Antigravity settings JSON")
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
   }
   mkdirSync(appDataDir, { recursive: true, mode: 0o700 })

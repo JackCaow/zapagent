@@ -50,6 +50,14 @@ describe("native Antigravity ACP permissions", () => {
       expect(existsSync(profilePath)).toBe(false)
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
+
+  it("reports malformed settings without including their contents", () => {
+    const directory = mkdtempSync(join(tmpdir(), "zap-agy-malformed-"))
+    try {
+      writeFileSync(join(directory, "settings.json"), '{"toolPermission": INVALID_VALUE}')
+      expect(() => createAgyPermissionProfile(directory)).toThrow(/^Invalid Antigravity settings JSON$/)
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  })
 })
 
 describe("RemoteAgentManager (session mode)", () => {
